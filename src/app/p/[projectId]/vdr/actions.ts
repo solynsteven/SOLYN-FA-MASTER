@@ -416,3 +416,82 @@ export async function isPhaseOpenFor(projectId: string, phaseId: string) {
   return p ? phaseIsOpen(p, await faTaskStatuses(projectId)) : false;
 }
 export type { VdrGroup };
+
+/* ------------------------------ 移动（多选） ------------------------------ */
+
+/**
+ * 移动文件 / 目录到另一个目录。
+ *  perm = "inherit"：清除被移动对象自身的单独权限规则，改为继承目标目录的权限
+ *  perm = "keep"   ：保留对象自身的单独权限规则（未单独设置的部分仍随新位置继承）
+ * 目录只能由项目管理员移动；有「修改」权限且对目标目录有「上传」权限的用户可移动文件。
+ */
+export async function moveItems(projectId: string, input: { fileIds: string[]; folderIds: string[]; targetId: string; perm: "inherit" | "keep" }) {
+  return run(async () => {
+    const c = await guard(projectId, false);
+    const data = await loadVdr(projectId);
+    const byId = new Map(data.folders.map((f) => [f.id, f]));
+    const target = byId.get(input.targetId);
+    if (!target) throw new Error("目标目录不存在");
+    const fileIds = [...new Set(input.fileIds)];
+    const folderIds = [...new Set(input.folderIds)];
+    if (!fileIds.length && !folderIds.length) throw new Error("请先选择要移动的文件或目录");
+    if (folderIds.length && !c.isManager) throw new Error("仅项目管理员可移动目录");
+    const files = fileIds.map((id) => data.files.find((f) => f.id === id));
+    if (files.some((f) => !f)) throw new Error("部分文件不存在或已删除");
+    const folders = folderIds.map((id) => byId.get(id));
+    if (folders.some((f) => !f)) throw new Error("部分目录不存在或已删除");
+    for (const f of folders) {
+      if (!f!.parentId) throw new Error(`「${f!.name}」是 Phase 区，不能移动`);
+      // 不能移到自身或自身的下级目录
+      let p: typeof target | undefined = target;
+      let guardN = 0;
+      while (p && guardN++ < 60) {
+        if (p.id === f!.id) throw new Error(`不能把目录「${f!.name}」移动到它自身或其下级目录中`);
+        p = p.parentId ? byId.get(p.parentId) : undefined;
+      }
+    }
+    if (!c.isManager) {
+      const R = capsResolver(c, data);
+      if (!has(R.folderCaps(target.id), "upload")) throw new Error("您没有向目标目录上传文件的权限");
+      for (const f of files) if (!has(R.fileCaps(f!), "edit")) throw new Error(`没有移动「${f!.name}」的权限`);
+      const ph = R.phaseOf(target.id);
+      if (!ph || !phaseIsOpen(ph, await faTaskStatuses(projectId))) throw new Error("目标 Phase 区尚未开放");
+    }
+    const now = new Date();
+    const movedFiles = files.filter((f) => f!.folderId !== target.id) as NonNullable<(typeof files)[number]>[];
+    const movedFolders = folders.filter((f) => f!.parentId !== target.id) as NonNullable<(typeof folders)[number]>[];
+    if (movedFiles.length) await db.update(vdrFiles).set({ folderId: target.id, updatedAt: now }).where(inArray(vdrFiles.id, movedFiles.map((f) => f.id)));
+    if (movedFolders.length) await db.update(vdrFolders).set({ parentId: target.id, updatedAt: now }).where(inArray(vdrFolders.id, movedFolders.map((f) => f.id)));
+    let cleared = 0;
+    if (input.perm === "inherit") {
+      if (!c.isManager) throw new Error("仅项目管理员可清除单独权限；请选择「保留原有权限」");
+      if (movedFiles.length) cleared += (await db.delete(vdrPermissions).where(and(eq(vdrPermissions.targetType, "file"), inArray(vdrPermissions.targetId, movedFiles.map((f) => f.id)))).returning({ id: vdrPermissions.id })).length;
+      if (movedFolders.length) cleared += (await db.delete(vdrPermissions).where(and(eq(vdrPermissions.targetType, "folder"), inArray(vdrPermissions.targetId, movedFolders.map((f) => f.id)))).returning({ id: vdrPermissions.id })).length;
+    }
+    const pathOf = (id: string | null) => {
+      const names: string[] = [];
+      let f = id ? byId.get(id) : undefined;
+      let n = 0;
+      while (f && n++ < 60) { names.unshift(f.name); f = f.parentId ? byId.get(f.parentId) : undefined; }
+      return names.join(" / ");
+    };
+    for (const f of movedFiles) await logVdr(projectId, c.access.user.id, "move", { fileId: f.id, folderId: target.id, detail: { name: f.name, from: pathOf(f.folderId), to: pathOf(target.id), perm: input.perm } });
+    for (const f of movedFolders) await logVdr(projectId, c.access.user.id, "folder_move", { folderId: f.id, detail: { name: f.name, from: pathOf(f.parentId), to: pathOf(target.id), perm: input.perm } });
+    refresh(projectId);
+    return { files: movedFiles.length, folders: movedFolders.length, cleared };
+  });
+}
+
+/** 批量删除（移入回收站） */
+export async function deleteItems(projectId: string, input: { fileIds: string[]; folderIds: string[] }) {
+  return run(async () => {
+    let n = 0;
+    for (const id of input.folderIds) { const r = await deleteFolder(projectId, id); if (!r.ok) throw new Error(r.error); n++; }
+    const left = (await loadVdr(projectId)).files.map((f) => f.id);
+    for (const id of input.fileIds) {
+      if (!left.includes(id)) continue; // 已随目录一起删除
+      const r = await deleteFile(projectId, id); if (!r.ok) throw new Error(r.error); n++;
+    }
+    return n;
+  }, "已移入回收站（可在「项目管理 → VDR 回收站」恢复）");
+}

@@ -1,18 +1,19 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   Folder, FolderOpen, FolderPlus, Upload, Lock, LockOpen, ChevronRight, ChevronDown, Shield, Pencil, Trash2, History, Settings2,
-  Eye, Download, FileText, FileSpreadsheet, FileImage, File as FileIcon, Layers, BarChart3, Plus, EyeOff, Clock, ShieldCheck, Share2, ScanLine, LockKeyhole,
+  Eye, Download, FileText, FileSpreadsheet, FileImage, File as FileIcon, Layers, BarChart3, Plus, EyeOff, Clock, ShieldCheck, Share2, ScanLine, LockKeyhole, FolderInput, X,
 } from "lucide-react";
 import { ConfirmButton, EmptyState, cn, useAction, Alert } from "@/components/ui";
 import { LEVELS, levelMeta, levelOf, fmtSize, has } from "@/lib/vdr/constants";
 import { makeResolver } from "@/lib/vdr/resolve";
 import { fmtDateTime } from "@/lib/format";
 import type { VdrLevel } from "@/db/schema";
-import { deleteFolder, deleteFile, createFolder, renameFolder } from "@/app/p/[projectId]/vdr/actions";
+import { deleteFolder, deleteFile, createFolder, renameFolder, deleteItems } from "@/app/p/[projectId]/vdr/actions";
+import { MoveDialog } from "./MoveDialog";
 import { LevelTag, PhaseDialog, NameDialog, UploadDialog, FileEditDialog, PermDialog, SecurityDialog, ShareDialog, UnlockDialog, LogDialog } from "./dialogs";
 import type { VFolder, VFile, VPerm, VMember, VGroup, CodeOpt, Me } from "./types";
 
@@ -46,7 +47,7 @@ export function VdrClient(p: Props) {
   const [dialog, setDialog] = useState<
     | { k: "phase"; phase?: VFolder } | { k: "newFolder" } | { k: "rename"; folder: VFolder } | { k: "upload" } | { k: "edit"; file: VFile }
     | { k: "perm"; target: { type: "folder" | "file"; id: string; name: string; folderId: string | null } } | { k: "unlock"; phase: VFolder } | { k: "log"; folder: VFolder }
-    | { k: "security"; type: "folder" | "file"; id: string; name: string; folderId: string } | { k: "share"; file: VFile } | null
+    | { k: "security"; type: "folder" | "file"; id: string; name: string; folderId: string } | { k: "share"; file: VFile } | { k: "move" } | null
   >(null);
   /** 在线预览在新的浏览器标签页中打开（同一文件复用同一标签页） */
   const setViewing = ({ file, download }: { file: VFile; download?: boolean }) => {
@@ -77,6 +78,22 @@ export function VdrClient(p: Props) {
   const locked = !!phase?.locked && !canManage;
   const subFolders = cur && !locked ? children(cur.id) : [];
   const curFiles = cur && !locked ? view.files.filter((f) => f.folderId === cur.id).sort((a, b) => byName(a.name, b.name)) : [];
+  // 多选（文件 / 目录）：切换目录时清空
+  const [selFiles, setSelFiles] = useState<Set<string>>(new Set());
+  const [selDirs, setSelDirs] = useState<Set<string>>(new Set());
+  useEffect(() => { setSelFiles(new Set()); setSelDirs(new Set()); }, [current, viewAs]);
+  const fileSelectable = (f: VFile) => !view.preview && (canManage || has(f.caps, "edit"));
+  const dirSelectable = !view.preview && canManage;
+  const selectableFiles = curFiles.filter(fileSelectable);
+  const showSelect = !locked && (selectableFiles.length > 0 || (dirSelectable && subFolders.length > 0));
+  const selCount = selFiles.size + selDirs.size;
+  const allSelected = showSelect && selFiles.size === selectableFiles.length && selDirs.size === (dirSelectable ? subFolders.length : 0) && selCount > 0;
+  const toggleAll = () => {
+    if (allSelected) { setSelFiles(new Set()); setSelDirs(new Set()); return; }
+    setSelFiles(new Set(selectableFiles.map((f) => f.id)));
+    setSelDirs(new Set(dirSelectable ? subFolders.map((f) => f.id) : []));
+  };
+  const flip = (set: Set<string>, id: string, upd: (s: Set<string>) => void) => { const n = new Set(set); if (n.has(id)) n.delete(id); else n.add(id); upd(n); };
   const countIn = (id: string): number => view.files.filter((f) => f.folderId === id).length + children(id).reduce((s, c) => s + countIn(c.id), 0);
 
   // 管理员：每行显示各权限组的生效级别
@@ -233,6 +250,18 @@ export function VdrClient(p: Props) {
               )}
             </div>
             <Alert>{del.error}</Alert>
+            {selCount > 0 && (
+              <div className="flex flex-wrap items-center gap-2 border-b border-line bg-brand-green/15 px-4 py-2 text-sm">
+                <span className="text-brand-paper">已选 {selFiles.size ? `${selFiles.size} 个文件` : ""}{selFiles.size && selDirs.size ? "、" : ""}{selDirs.size ? `${selDirs.size} 个目录` : ""}</span>
+                <button className="btn-primary btn-sm" onClick={() => setDialog({ k: "move" })}><FolderInput size={13} />移动到…</button>
+                <ConfirmButton className="btn-danger btn-sm" title="批量删除" confirmText="移入回收站"
+                  body={<>将所选 {selFiles.size ? `${selFiles.size} 个文件` : ""}{selFiles.size && selDirs.size ? "和" : ""}{selDirs.size ? `${selDirs.size} 个目录（含其中全部内容）` : ""}移入回收站，可在「项目管理 → VDR 回收站」恢复。</>}
+                  onConfirm={() => del.exec(() => deleteItems(projectId, { fileIds: [...selFiles], folderIds: [...selDirs] }), () => { setSelFiles(new Set()); setSelDirs(new Set()); router.refresh(); })}>
+                  <Trash2 size={13} />删除
+                </ConfirmButton>
+                <button className="btn-ghost btn-sm ml-auto" onClick={() => { setSelFiles(new Set()); setSelDirs(new Set()); }}><X size={13} />取消选择</button>
+              </div>
+            )}
             {locked ? (
               <EmptyState icon={<Lock size={26} strokeWidth={1.3} />} title="该 Phase 区受密码保护" desc="输入访问密码后即可浏览。" action={<button className="btn-primary" onClick={() => setDialog({ k: "unlock", phase })}>输入密码</button>} />
             ) : subFolders.length + curFiles.length === 0 ? (
@@ -242,6 +271,7 @@ export function VdrClient(p: Props) {
                 <table className="w-full">
                   <thead>
                     <tr>
+                      {showSelect && <th className="th w-9"><input type="checkbox" aria-label="全选" className="accent-[#3F6E58]" checked={allSelected} onChange={toggleAll} /></th>}
                       <th className="th min-w-[240px]">名称</th>
                       <th className="th w-28">项目任务编码</th>
                       <th className="th w-36">材料编码</th>
@@ -253,7 +283,8 @@ export function VdrClient(p: Props) {
                   </thead>
                   <tbody>
                     {subFolders.map((f) => (
-                      <tr key={f.id} className="cursor-pointer hover:bg-ink-850/70" onClick={() => open(f)}>
+                      <tr key={f.id} className={cn("cursor-pointer hover:bg-ink-850/70", selDirs.has(f.id) && "bg-brand-green/10")} onClick={() => open(f)}>
+                        {showSelect && <td className="td" onClick={(e) => e.stopPropagation()}>{dirSelectable && <input type="checkbox" aria-label={`选择 ${f.name}`} className="accent-[#3F6E58]" checked={selDirs.has(f.id)} onChange={() => flip(selDirs, f.id, setSelDirs)} />}</td>}
                         <td className="td"><span className="inline-flex items-center gap-2 text-brand-paper"><Folder size={15} className="text-brand-sage" />{f.name}<span className="text-2xs text-brand-sage">{countIn(f.id)} 个文件</span></span></td>
                         <td className="td" /><td className="td" /><td className="td" />
                         <td className="td font-num text-xs text-brand-sage">{fmtDateTime(f.createdAt)}</td>
@@ -268,7 +299,8 @@ export function VdrClient(p: Props) {
                       const m = levelMeta(f.lv);
                       const canView = !!f.preview && has(f.caps, "preview");
                       return (
-                        <tr key={f.id} className="hover:bg-ink-850/70">
+                        <tr key={f.id} className={cn("hover:bg-ink-850/70", selFiles.has(f.id) && "bg-brand-green/10")}>
+                          {showSelect && <td className="td">{fileSelectable(f) && <input type="checkbox" aria-label={`选择 ${f.name}`} className="accent-[#3F6E58]" checked={selFiles.has(f.id)} onChange={() => flip(selFiles, f.id, setSelFiles)} />}</td>}
                           <td className="td">
                             <button className={cn("inline-flex max-w-full items-center gap-2 text-left", canView ? "hover:underline" : "cursor-default")} disabled={!canView} onClick={() => canView && setViewing({ file: f })} title={canView ? "在线预览" : f.preview ? "无预览权限" : "该格式不支持在线预览"}>
                               <Icon size={15} className="shrink-0" style={{ color: m.color }} />
@@ -331,6 +363,18 @@ export function VdrClient(p: Props) {
           onClose={() => setDialog(null)} />
       )}
       {dialog?.k === "share" && <ShareDialog projectId={projectId} file={dialog.file} canPrint={canManage || has(dialog.file.caps, "print")} onClose={() => setDialog(null)} />}
+      {dialog?.k === "move" && (
+        <MoveDialog projectId={projectId} folders={view.folders} currentId={current} isManager={canManage}
+          files={curFiles.filter((f) => selFiles.has(f.id))} dirs={subFolders.filter((f) => selDirs.has(f.id))}
+          matrixOf={groupMatrix ? (id) => groupMatrix.folder(id) : undefined}
+          hasOwn={(type, id) => p.perms.some((x) => x.targetType === type && x.targetId === id)}
+          onClose={() => setDialog(null)}
+          onMoved={({ targetId, reset }) => {
+            setSelFiles(new Set()); setSelDirs(new Set());
+            router.refresh();
+            setDialog(reset ? { k: "perm", target: { type: reset.type, id: reset.id, name: reset.name, folderId: targetId } } : null);
+          }} />
+      )}
       {dialog?.k === "unlock" && <UnlockDialog projectId={projectId} phase={dialog.phase} onClose={() => setDialog(null)} />}
       {dialog?.k === "log" && <LogDialog projectId={projectId} folder={dialog.folder} onClose={() => setDialog(null)} />}
     </div>
