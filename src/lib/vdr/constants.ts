@@ -32,7 +32,7 @@ export const VDR_ACTION_LABEL: Record<string, string> = {
   download_watermark: "下载水印副本", download_irm: "下载 IRM 受控文件", download_encrypted: "下载加密文件", download_original: "下载原件",
   irm_open: "打开 IRM 文件", irm_print: "IRM 文件打印", irm_revoke: "远程撤销 IRM 文件", irm_update: "修改 IRM 策略", irm_denied: "IRM 打开被拒",
   annotate: "添加批注", share: "外部分享", nda_sign: "签署 NDA", access_denied: "访问被拦截", invite: "发出邀请", invite_accept: "接受邀请",
-  invite_revoke: "撤销邀请", new_device: "陌生设备登录", session_revoke: "强制下线", group_update: "修改权限组", member_update: "修改成员访问",
+  invite_revoke: "撤销邀请", invite_update: "修改邀请", new_device: "陌生设备登录", session_revoke: "强制下线", group_update: "修改权限组", member_update: "修改成员访问",
   settings_update: "修改安全设置", irm_password_view: "查看加密副本密码", move: "移动文件", folder_move: "移动目录",
 };
 

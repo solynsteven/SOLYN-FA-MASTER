@@ -13,7 +13,7 @@ import { SecurityCenter } from "./SecurityCenter";
 export const metadata = { title: "VDR 安全中心" };
 export const dynamic = "force-dynamic";
 
-const SEC_ACTIONS = ["access_denied", "new_device", "session_revoke", "nda_sign", "invite", "invite_accept", "invite_revoke", "group_update", "member_update", "settings_update", "security", "permission",
+const SEC_ACTIONS = ["access_denied", "new_device", "session_revoke", "nda_sign", "invite", "invite_accept", "invite_revoke", "invite_update", "group_update", "member_update", "settings_update", "security", "permission",
   "irm_open", "irm_print", "irm_revoke", "irm_update", "irm_denied", "irm_password_view", "download_watermark", "download_irm", "download_encrypted", "download_original", "share"];
 
 export default async function VdrSecurityPage({ params, searchParams }: { params: Promise<{ projectId: string }>; searchParams: Promise<{ tab?: string }> }) {

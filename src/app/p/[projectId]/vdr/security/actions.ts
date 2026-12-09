@@ -160,6 +160,35 @@ export async function revokeInvitation(projectId: string, id: string) {
   }, "邀请已作废");
 }
 
+/** 修改尚未接受的邀请：权限组、姓名、机构、访问到期，可顺带延长邀请链接有效期（链接本身不变） */
+export async function updateInvitation(projectId: string, id: string, input: { group: string; name: string; organization: string; accessExpiresAt: string | null; extendDays: number | null }) {
+  return run(async () => {
+    const actor = await mgr(projectId);
+    const [inv] = await db.select().from(vdrInvitations).where(and(eq(vdrInvitations.id, id), eq(vdrInvitations.projectId, projectId)));
+    if (!inv) throw new Error("邀请不存在");
+    if (inv.status !== "pending") throw new Error(inv.status === "accepted" ? "对方已接受邀请，请在上方成员列表中修改其权限组" : "该邀请已作废，请重新邀请");
+    let group = inv.groupCode;
+    if (!inv.shareFileId) {
+      const groups = await listGroups(projectId);
+      const g = groups.find((x) => x.code === input.group);
+      if (!g || g.code === "SHARE") throw new Error("请选择有效的权限组");
+      const doms = g.policy.emailDomains ?? [];
+      if (doms.length && !doms.some((d) => inv.email.endsWith("@" + d.toLowerCase().replace(/^@/, "")))) throw new Error(`「${g.name}」只允许以下邮箱域名：${doms.join("、")}`);
+      group = g.code;
+    } else if (input.group && input.group !== inv.groupCode) {
+      throw new Error("外部分享的邀请不能更改权限组");
+    }
+    const accessExpiresAt = toDate(input.accessExpiresAt);
+    const days = input.extendDays && input.extendDays > 0 ? Math.min(30, Math.round(input.extendDays)) : null;
+    await db.update(vdrInvitations).set({
+      groupCode: group, name: input.name.trim() || null, organization: input.organization.trim() || null, accessExpiresAt,
+      ...(days ? { expiresAt: new Date(Date.now() + days * 86400_000) } : {}),
+    }).where(eq(vdrInvitations.id, id));
+    await logVdr(projectId, actor.id, "invite_update", { detail: { id, email: inv.email, from: inv.groupCode, group, extendDays: days } });
+    refresh(projectId);
+  }, "邀请已更新");
+}
+
 /* ------------------------------ NDA ------------------------------ */
 
 export async function saveNda(projectId: string, input: { required: boolean; title: string; template: string; bump: boolean }) {

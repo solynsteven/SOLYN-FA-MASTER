@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   Users, UserPlus, FileSignature, Droplets, LockKeyhole, ScrollText, Plus, Pencil, Trash2, LogOut, Copy, RotateCw, Ban, KeyRound, Undo2, FileDown, ShieldCheck, Mail,
@@ -14,7 +14,7 @@ import type { VdrCap, VdrGroupPolicy, VdrDownloadMode, WatermarkField, IrmPolicy
 import type { VdrSettingsView } from "@/lib/vdr/groups";
 import { NDA_TEMPLATES, type NdaLang } from "@/lib/vdr/nda-templates";
 import {
-  saveGroup, deleteGroup, updateMemberAccess, revokeSessions, inviteMember, resendInvitation, revokeInvitation, saveNda, saveSecuritySettings,
+  saveGroup, deleteGroup, updateMemberAccess, revokeSessions, inviteMember, resendInvitation, revokeInvitation, updateInvitation, saveNda, saveSecuritySettings,
   revokeIrm, revokeIrmOfUser, updateIrmPolicy, restoreIrm, irmPassword, type GroupInput,
 } from "./actions";
 
@@ -217,6 +217,7 @@ function MembersTab({ projectId, meId, groups, members, invites }: { projectId: 
   const router = useRouter();
   const a = useAction();
   const [inviting, setInviting] = useState(false);
+  const [editInv, setEditInv] = useState<Inv | null>(null);
   const [sess, setSess] = useState<M | null>(null);
   const [link, setLink] = useState<{ link: string; mailed: boolean; mailError: string | null } | null>(null);
   const done = (r: { data?: { link: string; mailed: boolean; mailError: string | null } }) => { if (r.data) setLink(r.data); router.refresh(); };
@@ -259,19 +260,20 @@ function MembersTab({ projectId, meId, groups, members, invites }: { projectId: 
       <div className="mb-2 mt-8 text-sm font-medium text-brand-paper">邀请记录</div>
       <div className="card overflow-x-auto">
         <table className="w-full min-w-[900px]">
-          <thead><tr><th className="th">受邀人</th><th className="th w-28">权限组</th><th className="th w-40">机构 / 分享文件</th><th className="th w-36">链接有效至</th><th className="th w-36">访问到期</th><th className="th w-20">状态</th><th className="th w-24" /></tr></thead>
+          <thead><tr><th className="th">受邀人</th><th className="th w-28">权限组</th><th className="th w-40">机构 / 分享文件</th><th className="th w-36">链接有效至</th><th className="th w-36">访问到期</th><th className="th w-20">状态</th><th className="th w-32" /></tr></thead>
           <tbody>
             {invites.length === 0 && <tr><td className="td text-center text-xs text-brand-sage" colSpan={7}>暂无邀请</td></tr>}
             {invites.map((v) => (
               <tr key={v.id} className="hover:bg-ink-850/60">
                 <td className="td"><div className="text-brand-paper">{v.name || v.email}</div>{v.name && <div className="text-2xs text-brand-sage">{v.email}</div>}</td>
-                <td className="td font-num text-xs">{v.group ?? "—"}</td>
+                <td className="td text-xs"><span className="font-num text-brand-mist">{v.group ?? "—"}</span>{v.group && groups.find((g) => g.code === v.group) && <div className="text-2xs text-brand-sage">{groups.find((g) => g.code === v.group)!.name}</div>}</td>
                 <td className="td text-xs text-brand-sage">{v.shareFile ? <>分享：<span className="text-brand-mist">{v.shareFile}</span></> : v.organization ?? "—"}</td>
                 <td className="td font-num text-xs text-brand-sage">{fmtDateTime(v.expiresAt)}</td>
                 <td className="td font-num text-xs text-brand-sage">{v.accessExpiresAt ? fmtDateTime(v.accessExpiresAt) : "—"}</td>
                 <td className="td">{{ pending: <Badge tone="warn">待接受</Badge>, accepted: <Badge tone="mid">已接受</Badge>, revoked: <Badge>已作废</Badge>, expired: <Badge tone="danger">已过期</Badge> }[v.status] ?? v.status}</td>
-                <td className="td text-right">
+                <td className="td whitespace-nowrap text-right">
                   {v.status !== "accepted" && <button className="btn-ghost btn-sm" title="重新发送（生成新链接）" onClick={() => a.exec(() => resendInvitation(projectId, v.id), done)}><RotateCw size={13} /></button>}
+                  {(v.status === "pending" || v.status === "expired") && <button className="btn-ghost btn-sm" title="修改邀请（权限组、机构、访问到期）" onClick={() => setEditInv(v)}><Pencil size={13} /></button>}
                   {v.status === "pending" && <button className="btn-ghost btn-sm text-danger" title="作废" onClick={() => a.exec(() => revokeInvitation(projectId, v.id), () => router.refresh())}><Ban size={13} /></button>}
                 </td>
               </tr>
@@ -281,6 +283,7 @@ function MembersTab({ projectId, meId, groups, members, invites }: { projectId: 
       </div>
 
       {inviting && <InviteDialog projectId={projectId} groups={groups} onClose={() => setInviting(false)} onDone={(r) => { setLink(r); setInviting(false); router.refresh(); }} />}
+      {editInv && <EditInviteDialog projectId={projectId} inv={editInv} groups={groups} onClose={() => setEditInv(null)} />}
       {sess && (
         <Modal open onClose={() => setSess(null)} title={`在线会话 · ${sess.name}`} width="max-w-xl"
           footer={sess.userId !== meId ? (
@@ -319,26 +322,93 @@ function LinkBox({ link, mailed, mailError, onClose }: { link: string; mailed: b
   );
 }
 
+/** 权限组下拉 + 所选组的默认权限与准入要求说明；可直接新建权限组 */
+function GroupPicker({ projectId, groups, value, onChange, disabled }: { projectId: string; groups: G[]; value: string; onChange: (v: string) => void; disabled?: boolean }) {
+  const [creating, setCreating] = useState(false);
+  const list = groups.filter((g) => g.code !== "SHARE");
+  // 新建权限组保存后自动选中新组
+  const [known, setKnown] = useState<string[] | null>(null);
+  useEffect(() => {
+    if (!known) return;
+    const added = list.find((x) => !known.includes(x.code));
+    if (added) { onChange(added.code); setKnown(null); }
+  }, [list, known, onChange]);
+  const g = list.find((x) => x.code === value);
+  const lv = g ? levelOf(g.caps) : null;
+  const ps = g ? policySummary(g.policy) : [];
+  return (
+    <div className="col-span-2">
+      <div className="flex items-end gap-2">
+        <label className="min-w-0 flex-1 text-xs text-brand-sage">权限组（接受邀请后自动加入）
+          <select className="input mt-1" value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)}>
+            {list.map((x) => <option key={x.code} value={x.code}>{x.code} · {x.name}（{KIND_LABEL[x.kind]}）</option>)}
+          </select>
+        </label>
+        {!disabled && <button type="button" className="btn-secondary btn-sm mb-0.5 shrink-0" onClick={() => { setKnown(list.map((x) => x.code)); setCreating(true); }}><Plus size={13} />新建权限组</button>}
+      </div>
+      {g && (
+        <div className="mt-2 rounded border border-line bg-ink-850 px-3 py-2 text-2xs leading-relaxed text-brand-sage">
+          {g.description && <div className="text-brand-mist">{g.description}</div>}
+          <div>默认权限：<span style={{ color: levelMeta(lv!).color }}>{levelMeta(lv!).short} {levelMeta(lv!).label}</span>（各目录 / 文件上另行设置的组权限优先）</div>
+          <div>准入要求：{ps.length ? ps.join(" · ") : "无"}</div>
+        </div>
+      )}
+      {creating && <GroupDialog projectId={projectId} group={null} onClose={() => setCreating(false)} />}
+    </div>
+  );
+}
+
 function InviteDialog({ projectId, groups, onClose, onDone }: { projectId: string; groups: G[]; onClose: () => void; onDone: (r: { link: string; mailed: boolean; mailError: string | null }) => void }) {
   const a = useAction();
-  const [f, setF] = useState({ email: "", name: "", group: groups.find((g) => g.kind === "buyer")?.code ?? groups[0]?.code ?? "", organization: "", accessExpiresAt: "", linkDays: 7, note: "" });
+  const usable = groups.filter((g) => g.code !== "SHARE");
+  const [f, setF] = useState({ email: "", name: "", group: usable.find((g) => g.kind === "buyer")?.code ?? usable[0]?.code ?? "", organization: "", accessExpiresAt: "", linkDays: 7, note: "" });
   const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF((x) => ({ ...x, [k]: v }));
   const g = groups.find((x) => x.code === f.group);
   return (
-    <Modal open onClose={onClose} title="邀请成员加入数据室"
-      footer={<><button className="btn-secondary" onClick={onClose}>取消</button><button className="btn-primary" disabled={a.pending || !f.email} onClick={() => a.exec(() => inviteMember(projectId, { ...f, accessExpiresAt: fromLocal(f.accessExpiresAt) }), (r) => r.data && onDone(r.data))}>{a.pending ? "发送中…" : "发送邀请"}</button></>}>
+    <Modal open onClose={onClose} title="邀请成员加入数据室" width="max-w-xl"
+      footer={<><button className="btn-secondary" onClick={onClose}>取消</button><button className="btn-primary" disabled={a.pending || !f.email || !f.group} onClick={() => a.exec(() => inviteMember(projectId, { ...f, accessExpiresAt: fromLocal(f.accessExpiresAt) }), (r) => r.data && onDone(r.data))}>{a.pending ? "发送中…" : "发送邀请"}</button></>}>
       <Alert>{a.error}</Alert>
       <div className="grid grid-cols-2 gap-3">
         <label className="col-span-2 text-xs text-brand-sage">邮箱<input className="input mt-1" type="email" value={f.email} onChange={(e) => set("email", e.target.value)} placeholder="name@buyer.co.jp" /></label>
         <label className="text-xs text-brand-sage">姓名<input className="input mt-1" value={f.name} onChange={(e) => set("name", e.target.value)} /></label>
         <label className="text-xs text-brand-sage">所属机构<input className="input mt-1" value={f.organization} onChange={(e) => set("organization", e.target.value)} placeholder="买家A公司" /></label>
-        <label className="text-xs text-brand-sage">权限组
-          <select className="input mt-1" value={f.group} onChange={(e) => set("group", e.target.value)}>{groups.map((x) => <option key={x.code} value={x.code}>{x.code} · {x.name}</option>)}</select>
-        </label>
+        <GroupPicker projectId={projectId} groups={groups} value={f.group} onChange={(v) => set("group", v)} />
         <label className="text-xs text-brand-sage">邀请链接有效天数<input type="number" min={1} max={30} className="input mt-1" value={f.linkDays} onChange={(e) => set("linkDays", Number(e.target.value))} /></label>
-        <label className="col-span-2 text-xs text-brand-sage">访问到期（可选，到点自动失效）<input type="datetime-local" className="input mt-1" value={f.accessExpiresAt} onChange={(e) => set("accessExpiresAt", e.target.value)} /></label>
+        <label className="text-xs text-brand-sage">访问到期（可选，到点自动失效）<input type="datetime-local" className="input mt-1" value={f.accessExpiresAt} onChange={(e) => set("accessExpiresAt", e.target.value)} /></label>
       </div>
       {g?.policy.emailDomains?.length ? <p className="mt-2 text-2xs text-warn">该组仅允许：{g.policy.emailDomains.map((d) => "@" + d).join("、")}</p> : null}
+    </Modal>
+  );
+}
+
+/** 修改待接受的邀请：权限组、姓名、机构、访问到期；可延长邀请链接有效期（链接不变） */
+function EditInviteDialog({ projectId, inv, groups, onClose }: { projectId: string; inv: Inv; groups: G[]; onClose: () => void }) {
+  const router = useRouter();
+  const a = useAction();
+  const isShare = !!inv.shareFile;
+  const [f, setF] = useState({ group: inv.group ?? "", name: inv.name ?? "", organization: inv.organization ?? "", accessExpiresAt: toLocal(inv.accessExpiresAt), extendDays: inv.status === "expired" ? 7 : 0 });
+  const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF((x) => ({ ...x, [k]: v }));
+  const g = groups.find((x) => x.code === f.group);
+  return (
+    <Modal open onClose={onClose} title={`修改邀请 · ${inv.email}`} width="max-w-xl"
+      footer={<><button className="btn-secondary" onClick={onClose}>取消</button><button className="btn-primary" disabled={a.pending || !f.group} onClick={() => a.exec(() => updateInvitation(projectId, inv.id, { ...f, accessExpiresAt: fromLocal(f.accessExpiresAt), extendDays: f.extendDays || null }), () => { router.refresh(); onClose(); })}>{a.pending ? "保存中…" : "保存"}</button></>}>
+      <Alert>{a.error}</Alert>
+      <div className="grid grid-cols-2 gap-3">
+        <label className="text-xs text-brand-sage">姓名<input className="input mt-1" value={f.name} onChange={(e) => set("name", e.target.value)} /></label>
+        <label className="text-xs text-brand-sage">所属机构<input className="input mt-1" value={f.organization} disabled={isShare} onChange={(e) => set("organization", e.target.value)} /></label>
+        {isShare
+          ? <p className="col-span-2 rounded border border-line px-3 py-2 text-2xs text-brand-sage">这是「外部分享」邀请（文件：{inv.shareFile}），对方只能访问被分享的文件，权限组固定为 SHARE。</p>
+          : <GroupPicker projectId={projectId} groups={groups} value={f.group} onChange={(v) => set("group", v)} />}
+        <label className="text-xs text-brand-sage">访问到期（可选）<input type="datetime-local" className="input mt-1" value={f.accessExpiresAt} onChange={(e) => set("accessExpiresAt", e.target.value)} /></label>
+        <label className="text-xs text-brand-sage">延长邀请链接有效期
+          <select className="input mt-1" value={f.extendDays} onChange={(e) => set("extendDays", Number(e.target.value))}>
+            <option value={0}>不延长（至 {fmtDateTime(inv.expiresAt)}）</option>
+            {[3, 7, 14, 30].map((d) => <option key={d} value={d}>自今天起 {d} 天</option>)}
+          </select>
+        </label>
+      </div>
+      {!isShare && g?.policy.emailDomains?.length ? <p className="mt-2 text-2xs text-warn">该组仅允许：{g.policy.emailDomains.map((d) => "@" + d).join("、")}</p> : null}
+      <p className="mt-3 text-2xs leading-relaxed text-brand-sage">修改后不会重新发送邮件，对方仍使用原邀请链接；对方接受邀请时按修改后的权限组加入。{inv.status === "expired" ? "该邀请已过期，请选择延长有效期，原链接即可恢复使用。" : ""}</p>
     </Modal>
   );
 }
