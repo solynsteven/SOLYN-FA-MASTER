@@ -423,9 +423,9 @@ export function SecurityDialog({ projectId, target, own, inherited, onClose }: {
 
 /* ------------------------------ 外部分享 ------------------------------ */
 
-export function ShareDialog({ projectId, file, canPrint, onClose }: { projectId: string; file: VFile; canPrint: boolean; onClose: () => void }) {
+export function ShareDialog({ projectId, file, canPrint, canWaiveNda, onClose }: { projectId: string; file: VFile; canPrint: boolean; canWaiveNda?: boolean; onClose: () => void }) {
   const a = useAction();
-  const [f, setF] = useState({ email: "", name: "", days: 7, allowPrint: false });
+  const [f, setF] = useState({ email: "", name: "", days: 7, allowPrint: false, requireNda: true });
   const [res, setRes] = useState<{ link: string | null; mailed: boolean; existing: boolean } | null>(null);
   return (
     <Modal open onClose={onClose} title={<span>外部分享 · <span className="text-brand-sage">{file.name}</span></span>}
@@ -449,6 +449,12 @@ export function ShareDialog({ projectId, file, canPrint, onClose }: { projectId:
           <div className="grid grid-cols-2 gap-3">
             <div><label className="label">有效天数</label><input type="number" min={1} max={90} className="input font-num" value={f.days} onChange={(e) => setF({ ...f, days: Number(e.target.value) })} /></div>
             {canPrint && <label className="mt-6 flex items-center gap-2 text-xs text-brand-mist"><input type="checkbox" className="accent-[#3F6E58]" checked={f.allowPrint} onChange={(e) => setF({ ...f, allowPrint: e.target.checked })} />允许打印</label>}
+            {canWaiveNda && (
+              <label className="col-span-2 flex items-start gap-2 text-xs text-brand-mist">
+                <input type="checkbox" className="mt-0.5 accent-[#3F6E58]" checked={f.requireNda} onChange={(e) => setF({ ...f, requireNda: e.target.checked })} />
+                <span>要求对方在线签署 NDA<span className="block text-2xs text-brand-sage">对方已在线下签署保密协议时可取消勾选。仅对尚未加入本项目的人生效。</span></span>
+              </label>
+            )}
           </div>
           <p className="text-2xs text-brand-sage">不开放匿名公开链接：对方只能通过邀请链接注册登录后，仅在线预览此文件（带其本人身份水印），不可下载；所有访问留痕，到期自动失效。</p>
           <Alert>{a.error}</Alert>

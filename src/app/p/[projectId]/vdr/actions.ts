@@ -258,7 +258,7 @@ export async function deleteAnnotation(projectId: string, id: string) {
 /* ------------------------------ 外部分享（邀请制） ------------------------------ */
 
 /** 分享单个文件给项目外人员：对方须通过邀请链接注册 / 登录、签署 NDA 后，仅能在线预览该文件，到期自动失效 */
-export async function shareFile(projectId: string, fileId: string, input: { email: string; name?: string; days: number; allowPrint?: boolean }) {
+export async function shareFile(projectId: string, fileId: string, input: { email: string; name?: string; days: number; allowPrint?: boolean; requireNda?: boolean }) {
   return run(async () => {
     const { c, file } = await guardCap(projectId, "share", { fileId });
     const email = input.email.trim().toLowerCase();
@@ -278,6 +278,8 @@ export async function shareFile(projectId: string, fileId: string, input: { emai
     const r = await createInvitation({
       projectId, email, name: input.name ?? null, groupCode: "SHARE", organization: null, accessExpiresAt: until, linkDays: Math.min(days, 14),
       shareFileId: fileId, shareCaps: caps, note: `${c.user.name} 分享文件「${file!.name}」`, actor: c.user,
+      // 只有项目管理员可免除对方的在线 NDA（如对方已线下签署）
+      requireNda: c.isManager ? input.requireNda !== false : true,
     });
     await logVdr(projectId, c.user.id, "share", { fileId, folderId: file!.folderId, detail: { name: file!.name, to: email, until: until.toISOString() } });
     return { link: r.link, mailed: r.mailed, existing: false };

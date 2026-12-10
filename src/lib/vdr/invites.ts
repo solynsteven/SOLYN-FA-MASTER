@@ -49,6 +49,8 @@ async function ensureShareGroup(projectId: string) {
 export async function createInvitation(i: {
   projectId: string; email: string; name: string | null; groupCode: string | null; organization: string | null; accessExpiresAt: Date | null; linkDays: number;
   shareFileId?: string | null; shareCaps?: VdrCap[] | null; note?: string | null; actor: User;
+  /** 接受后是否需要在线签署 NDA（线下已签署时为 false） */
+  requireNda: boolean;
 }) {
   const email = i.email.trim().toLowerCase();
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new Error("邮箱格式不正确");
@@ -64,7 +66,7 @@ export async function createInvitation(i: {
   const [inv] = await db.insert(vdrInvitations).values({
     projectId: i.projectId, email, name: i.name, groupCode: i.groupCode, organization: i.organization, tokenHash: hashToken(token),
     expiresAt: new Date(Date.now() + Math.max(1, i.linkDays) * 86400_000), accessExpiresAt: i.accessExpiresAt, shareFileId: i.shareFileId ?? null, shareCaps: i.shareCaps ?? null,
-    note: i.note ?? null, createdBy: i.actor.id,
+    note: i.note ?? null, createdBy: i.actor.id, requireNda: i.requireNda,
   }).returning();
   const link = `${await siteOrigin()}/invite/${token}`;
   const [p] = await invitationProjectView(i.projectId, i.groupCode, groups);
@@ -74,7 +76,7 @@ export async function createInvitation(i: {
       `您好${i.name ? `，${i.name}` : ""}：`,
       i.shareFileId ? `${i.actor.name} 通过 SOLYN FA MASTER 与您分享了「${p?.name ?? ""}」中的一份文件。` : `您被邀请访问「${p?.name ?? ""}」虚拟数据室${g ? `（权限组：${g.name}）` : ""}。`,
       `请点击下方按钮完成账号设置。邀请链接 ${Math.max(1, i.linkDays)} 天内有效，仅限 ${email} 使用。${i.accessExpiresAt ? `访问权限将于 ${i.accessExpiresAt.toLocaleString("zh-CN", { timeZone: "Asia/Tokyo" })} 自动失效。` : ""}`,
-      "首次进入前可能需要开启二次验证并在线签署保密协议。所有访问均会留痕。",
+      i.requireNda ? "首次进入前需要在线签署保密协议，并可能需要开启二次验证。所有访问均会留痕。" : "首次进入前可能需要开启二次验证。所有访问均会留痕。",
     ],
     { label: "接受邀请", url: link },
   ));
@@ -103,10 +105,10 @@ export async function acceptInvitation(inv: VdrInvitation, user: User) {
   if (!m) {
     await db.insert(projectMembers).values({
       projectId: inv.projectId, userId: user.id, role: "member", vdrGroup: inv.groupCode, organization: inv.organization,
-      accessExpiresAt: inv.accessExpiresAt, invitedBy: inv.createdBy,
+      accessExpiresAt: inv.accessExpiresAt, invitedBy: inv.createdBy, ndaRequired: inv.requireNda,
     });
   } else if (!inv.shareFileId) {
-    await db.update(projectMembers).set({ vdrGroup: inv.groupCode ?? m.vdrGroup, organization: inv.organization ?? m.organization, accessExpiresAt: inv.accessExpiresAt })
+    await db.update(projectMembers).set({ vdrGroup: inv.groupCode ?? m.vdrGroup, organization: inv.organization ?? m.organization, accessExpiresAt: inv.accessExpiresAt, ndaRequired: inv.requireNda })
       .where(and(eq(projectMembers.projectId, inv.projectId), eq(projectMembers.userId, user.id)));
   }
   if (inv.shareFileId && inv.shareCaps?.length) {

@@ -78,6 +78,13 @@
       "when": 1793705558131,
       "tag": "0010_vdr_security",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796894373478,
+      "tag": "0011_member_nda",
+      "breakpoints": true
     }
   ]
 }

@@ -14,15 +14,15 @@ import type { VdrCap, VdrGroupPolicy, VdrDownloadMode, WatermarkField, IrmPolicy
 import type { VdrSettingsView } from "@/lib/vdr/groups";
 import { NDA_TEMPLATES, type NdaLang } from "@/lib/vdr/nda-templates";
 import {
-  saveGroup, deleteGroup, updateMemberAccess, revokeSessions, inviteMember, resendInvitation, revokeInvitation, updateInvitation, saveNda, saveSecuritySettings,
+  saveGroup, deleteGroup, updateMemberAccess, revokeSessions, inviteMember, resendInvitation, revokeInvitation, updateInvitation, setMemberNda, saveNda, saveSecuritySettings,
   revokeIrm, revokeIrmOfUser, updateIrmPolicy, restoreIrm, irmPassword, type GroupInput,
 } from "./actions";
 
 type Kind = GroupInput["kind"];
 type G = { id: string; code: string; name: string; description: string; kind: Kind; caps: VdrCap[]; policy: VdrGroupPolicy; members: number };
 type Sess = { id: string; ip: string | null; ua: string | null; mfa: boolean; lastSeenAt: string; createdAt: string };
-type M = { userId: string; name: string; email: string; isActive: boolean; mfa: boolean; role: string; group: string | null; organization: string | null; accessExpiresAt: string | null; lastLoginAt: string | null; sessions: Sess[]; ndaSigned: boolean };
-type Inv = { id: string; email: string; name: string | null; group: string | null; organization: string | null; status: string; expiresAt: string; accessExpiresAt: string | null; createdAt: string; acceptedAt: string | null; shareFile: string | null };
+type M = { userId: string; name: string; email: string; isActive: boolean; mfa: boolean; role: string; group: string | null; organization: string | null; accessExpiresAt: string | null; lastLoginAt: string | null; sessions: Sess[]; ndaSigned: boolean; ndaRequired: boolean };
+type Inv = { id: string; email: string; name: string | null; group: string | null; organization: string | null; status: string; expiresAt: string; accessExpiresAt: string | null; createdAt: string; acceptedAt: string | null; shareFile: string | null; requireNda: boolean };
 type Sig = { id: string; userId: string; name: string; email: string; version: number; signedName: string; signedAt: string; ip: string | null; hash: string };
 type Iss = { id: string; kind: "package" | "pdf" | "office" | "watermark"; fileName: string; file: string; userId: string; user: string; email: string; policy: IrmPolicy; printsUsed: number; openCount: number; lastOpenedAt: string | null; lastIp: string | null; revokedAt: string | null; revokeReason: string | null; createdAt: string; hasPassword: boolean; expired: boolean };
 type Ev = { id: string; action: string; user: string; file: string | null; detail: Record<string, unknown>; ip: string | null; at: string };
@@ -88,7 +88,6 @@ export function SecurityCenter(p: {
 function policySummary(pl: VdrGroupPolicy) {
   const out: string[] = [];
   if (pl.requireMfa) out.push("MFA");
-  if (pl.requireNda) out.push("NDA");
   if (pl.ipAllowlist?.length) out.push(`IP×${pl.ipAllowlist.length}`);
   if (pl.emailDomains?.length) out.push(`@${pl.emailDomains.join(" @")}`);
   if (pl.window) out.push(`${pl.window.days?.length ? "周" + pl.window.days.map((d) => WD[d - 1]).join("") : "每天"} ${pl.window.start}–${pl.window.end}`);
@@ -148,7 +147,7 @@ function GroupDialog({ projectId, group, onClose }: { projectId: string; group: 
   const pl = group?.policy ?? {};
   const [f, setF] = useState({
     code: group?.code ?? "", name: group?.name ?? "", description: group?.description ?? "", kind: (group?.kind ?? "buyer") as Kind, caps: group?.caps ?? [],
-    requireMfa: !!pl.requireMfa, requireNda: !!pl.requireNda, ip: (pl.ipAllowlist ?? []).join("\n"), domains: (pl.emailDomains ?? []).join(", "),
+    requireMfa: !!pl.requireMfa, ip: (pl.ipAllowlist ?? []).join("\n"), domains: (pl.emailDomains ?? []).join(", "),
     winOn: !!pl.window, days: pl.window?.days ?? [1, 2, 3, 4, 5], start: pl.window?.start ?? "09:00", end: pl.window?.end ?? "19:00", tz: pl.window?.tz ?? "Asia/Tokyo",
     from: toLocal(pl.accessFrom), until: toLocal(pl.accessUntil), maxSessions: pl.maxSessions ?? 0,
   });
@@ -156,7 +155,7 @@ function GroupDialog({ projectId, group, onClose }: { projectId: string; group: 
   const save = () => a.exec(() => saveGroup(projectId, {
     id: group?.id, code: f.code, name: f.name, description: f.description, kind: f.kind, caps: f.caps,
     policy: {
-      requireMfa: f.requireMfa, requireNda: f.requireNda, ipAllowlist: f.ip.split(/[\s,;]+/).filter(Boolean), emailDomains: f.domains.split(/[\s,;]+/).filter(Boolean),
+      requireMfa: f.requireMfa, ipAllowlist: f.ip.split(/[\s,;]+/).filter(Boolean), emailDomains: f.domains.split(/[\s,;]+/).filter(Boolean),
       window: f.winOn ? { days: f.days, start: f.start, end: f.end, tz: f.tz } : null, accessFrom: fromLocal(f.from), accessUntil: fromLocal(f.until), maxSessions: f.maxSessions || null,
     },
   }), () => { router.refresh(); onClose(); });
@@ -178,7 +177,6 @@ function GroupDialog({ projectId, group, onClose }: { projectId: string; group: 
       <div className="mt-5 border-t border-line pt-4 text-xs font-medium text-brand-mist">准入风控</div>
       <div className="mt-3 grid grid-cols-2 gap-x-5 gap-y-3">
         <div className="col-span-2 flex items-center gap-2 text-sm text-brand-mist"><Toggle checked={f.requireMfa} onChange={(v) => set("requireMfa", v)} />强制二次验证（验证器 App；邮箱验证码作为备用）</div>
-        <div className="col-span-2 flex items-center gap-2 text-sm text-brand-mist"><Toggle checked={f.requireNda} onChange={(v) => set("requireNda", v)} />强制签署 NDA（即使项目未开启 NDA，本组成员也须先签署）</div>
         <label className="text-xs text-brand-sage">IP 白名单（每行一条，支持 CIDR，留空不限制）
           <textarea className="input mt-1 h-20 font-num text-xs" value={f.ip} onChange={(e) => set("ip", e.target.value)} placeholder={"203.0.113.0/24\n2001:db8::/32"} />
         </label>
@@ -213,7 +211,7 @@ function GroupDialog({ projectId, group, onClose }: { projectId: string; group: 
 
 /* ================================ 成员与邀请 ================================ */
 
-function MembersTab({ projectId, meId, groups, members, invites }: { projectId: string; meId: string; groups: G[]; members: M[]; invites: Inv[] }) {
+function MembersTab({ projectId, meId, groups, members, invites, settings }: { projectId: string; meId: string; groups: G[]; members: M[]; invites: Inv[]; settings: VdrSettingsView }) {
   const router = useRouter();
   const a = useAction();
   const [inviting, setInviting] = useState(false);
@@ -231,7 +229,7 @@ function MembersTab({ projectId, meId, groups, members, invites }: { projectId: 
       {link && <LinkBox {...link} onClose={() => setLink(null)} />}
       <div className="card overflow-x-auto">
         <table className="w-full min-w-[980px]">
-          <thead><tr><th className="th">成员</th><th className="th w-44">权限组</th><th className="th w-40">所属机构</th><th className="th w-48">访问到期</th><th className="th w-16">MFA</th><th className="th w-16">NDA</th><th className="th w-24">在线会话</th></tr></thead>
+          <thead><tr><th className="th">成员</th><th className="th w-44">权限组</th><th className="th w-40">所属机构</th><th className="th w-48">访问到期</th><th className="th w-16">MFA</th><th className="th w-40" title="是否需要在线签署 NDA；线下已签署的可关闭">NDA</th><th className="th w-24">在线会话</th></tr></thead>
           <tbody>
             {members.map((m) => (
               <tr key={m.userId} className="hover:bg-ink-850/60">
@@ -249,7 +247,14 @@ function MembersTab({ projectId, meId, groups, members, invites }: { projectId: 
                     onBlur={(e) => fromLocal(e.target.value) !== m.accessExpiresAt && a.exec(() => updateMemberAccess(projectId, m.userId, { group: m.group, organization: m.organization, accessExpiresAt: fromLocal(e.target.value) }), () => router.refresh())} />
                 </td>
                 <td className="td">{m.mfa ? <Badge tone="mid">已开启</Badge> : <span className="text-2xs text-brand-sage">未开启</span>}</td>
-                <td className="td">{m.ndaSigned ? <Badge tone="mid">已签</Badge> : <span className="text-2xs text-brand-sage">未签</span>}</td>
+                <td className="td">
+                  {m.role === "project_admin" ? <span className="text-2xs text-brand-sage">管理员免签</span> : (
+                    <div className="flex items-center gap-2">
+                      <Toggle checked={m.ndaRequired} disabled={a.pending} onChange={(v) => a.exec(() => setMemberNda(projectId, m.userId, v), () => router.refresh())} />
+                      {m.ndaRequired ? (m.ndaSigned ? <Badge tone="mid">已签</Badge> : <span className="text-2xs text-warn">待签</span>) : <span className="text-2xs text-brand-sage" title="已在线下签署保密协议，无需在线签署">免签</span>}
+                    </div>
+                  )}
+                </td>
                 <td className="td"><button className="btn-ghost btn-sm" onClick={() => setSess(m)} disabled={!m.sessions.length}>{m.sessions.length} 个</button></td>
               </tr>
             ))}
@@ -267,7 +272,7 @@ function MembersTab({ projectId, meId, groups, members, invites }: { projectId: 
               <tr key={v.id} className="hover:bg-ink-850/60">
                 <td className="td"><div className="text-brand-paper">{v.name || v.email}</div>{v.name && <div className="text-2xs text-brand-sage">{v.email}</div>}</td>
                 <td className="td text-xs"><span className="font-num text-brand-mist">{v.group ?? "—"}</span>{v.group && groups.find((g) => g.code === v.group) && <div className="text-2xs text-brand-sage">{groups.find((g) => g.code === v.group)!.name}</div>}</td>
-                <td className="td text-xs text-brand-sage">{v.shareFile ? <>分享：<span className="text-brand-mist">{v.shareFile}</span></> : v.organization ?? "—"}</td>
+                <td className="td text-xs text-brand-sage">{v.shareFile ? <>分享：<span className="text-brand-mist">{v.shareFile}</span></> : v.organization ?? "—"}<div className="text-2xs">{v.requireNda ? "需在线签署 NDA" : "免签 NDA（线下已签）"}</div></td>
                 <td className="td font-num text-xs text-brand-sage">{fmtDateTime(v.expiresAt)}</td>
                 <td className="td font-num text-xs text-brand-sage">{v.accessExpiresAt ? fmtDateTime(v.accessExpiresAt) : "—"}</td>
                 <td className="td">{{ pending: <Badge tone="warn">待接受</Badge>, accepted: <Badge tone="mid">已接受</Badge>, revoked: <Badge>已作废</Badge>, expired: <Badge tone="danger">已过期</Badge> }[v.status] ?? v.status}</td>
@@ -282,7 +287,7 @@ function MembersTab({ projectId, meId, groups, members, invites }: { projectId: 
         </table>
       </div>
 
-      {inviting && <InviteDialog projectId={projectId} groups={groups} onClose={() => setInviting(false)} onDone={(r) => { setLink(r); setInviting(false); router.refresh(); }} />}
+      {inviting && <InviteDialog projectId={projectId} groups={groups} ndaDefault={settings.ndaRequired} onClose={() => setInviting(false)} onDone={(r) => { setLink(r); setInviting(false); router.refresh(); }} />}
       {editInv && <EditInviteDialog projectId={projectId} inv={editInv} groups={groups} onClose={() => setEditInv(null)} />}
       {sess && (
         <Modal open onClose={() => setSess(null)} title={`在线会话 · ${sess.name}`} width="max-w-xl"
@@ -358,10 +363,10 @@ function GroupPicker({ projectId, groups, value, onChange, disabled }: { project
   );
 }
 
-function InviteDialog({ projectId, groups, onClose, onDone }: { projectId: string; groups: G[]; onClose: () => void; onDone: (r: { link: string; mailed: boolean; mailError: string | null }) => void }) {
+function InviteDialog({ projectId, groups, ndaDefault, onClose, onDone }: { projectId: string; groups: G[]; ndaDefault: boolean; onClose: () => void; onDone: (r: { link: string; mailed: boolean; mailError: string | null }) => void }) {
   const a = useAction();
   const usable = groups.filter((g) => g.code !== "SHARE");
-  const [f, setF] = useState({ email: "", name: "", group: usable.find((g) => g.kind === "buyer")?.code ?? usable[0]?.code ?? "", organization: "", accessExpiresAt: "", linkDays: 7, note: "" });
+  const [f, setF] = useState({ email: "", name: "", group: usable.find((g) => g.kind === "buyer")?.code ?? usable[0]?.code ?? "", organization: "", accessExpiresAt: "", linkDays: 7, note: "", requireNda: ndaDefault });
   const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF((x) => ({ ...x, [k]: v }));
   const g = groups.find((x) => x.code === f.group);
   return (
@@ -375,6 +380,12 @@ function InviteDialog({ projectId, groups, onClose, onDone }: { projectId: strin
         <GroupPicker projectId={projectId} groups={groups} value={f.group} onChange={(v) => set("group", v)} />
         <label className="text-xs text-brand-sage">邀请链接有效天数<input type="number" min={1} max={30} className="input mt-1" value={f.linkDays} onChange={(e) => set("linkDays", Number(e.target.value))} /></label>
         <label className="text-xs text-brand-sage">访问到期（可选，到点自动失效）<input type="datetime-local" className="input mt-1" value={f.accessExpiresAt} onChange={(e) => set("accessExpiresAt", e.target.value)} /></label>
+        <div className="col-span-2 flex items-start gap-2.5 rounded border border-line px-3 py-2.5">
+          <Toggle checked={f.requireNda} onChange={(v) => set("requireNda", v)} />
+          <div className="text-sm text-brand-mist">需要在线签署 NDA
+            <div className="text-2xs leading-relaxed text-brand-sage">{f.requireNda ? "对方注册后须先在线阅读并电子签署保密协议，才能进入数据室。" : "对方已在线下签署保密协议：进入数据室时不再要求在线签署。"}</div>
+          </div>
+        </div>
       </div>
       {g?.policy.emailDomains?.length ? <p className="mt-2 text-2xs text-warn">该组仅允许：{g.policy.emailDomains.map((d) => "@" + d).join("、")}</p> : null}
     </Modal>
@@ -386,7 +397,7 @@ function EditInviteDialog({ projectId, inv, groups, onClose }: { projectId: stri
   const router = useRouter();
   const a = useAction();
   const isShare = !!inv.shareFile;
-  const [f, setF] = useState({ group: inv.group ?? "", name: inv.name ?? "", organization: inv.organization ?? "", accessExpiresAt: toLocal(inv.accessExpiresAt), extendDays: inv.status === "expired" ? 7 : 0 });
+  const [f, setF] = useState({ group: inv.group ?? "", name: inv.name ?? "", organization: inv.organization ?? "", accessExpiresAt: toLocal(inv.accessExpiresAt), extendDays: inv.status === "expired" ? 7 : 0, requireNda: inv.requireNda });
   const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF((x) => ({ ...x, [k]: v }));
   const g = groups.find((x) => x.code === f.group);
   return (
@@ -406,6 +417,12 @@ function EditInviteDialog({ projectId, inv, groups, onClose }: { projectId: stri
             {[3, 7, 14, 30].map((d) => <option key={d} value={d}>自今天起 {d} 天</option>)}
           </select>
         </label>
+        <div className="col-span-2 flex items-start gap-2.5 rounded border border-line px-3 py-2.5">
+          <Toggle checked={f.requireNda} onChange={(v) => set("requireNda", v)} />
+          <div className="text-sm text-brand-mist">需要在线签署 NDA
+            <div className="text-2xs leading-relaxed text-brand-sage">{f.requireNda ? "对方注册后须先在线阅读并电子签署保密协议，才能进入数据室。" : "对方已在线下签署保密协议：进入数据室时不再要求在线签署。"}</div>
+          </div>
+        </div>
       </div>
       {!isShare && g?.policy.emailDomains?.length ? <p className="mt-2 text-2xs text-warn">该组仅允许：{g.policy.emailDomains.map((d) => "@" + d).join("、")}</p> : null}
       <p className="mt-3 text-2xs leading-relaxed text-brand-sage">修改后不会重新发送邮件，对方仍使用原邀请链接；对方接受邀请时按修改后的权限组加入。{inv.status === "expired" ? "该邀请已过期，请选择延长有效期，原链接即可恢复使用。" : ""}</p>
@@ -433,14 +450,15 @@ function NdaTab({ projectId, settings, signatures, members }: { projectId: strin
     setTimeout(() => { ta.focus(); ta.setSelectionRange(s + tag.length, s + tag.length); });
   };
   const external = members.filter((m) => m.role !== "project_admin");
-  const unsigned = external.filter((m) => !m.ndaSigned);
+  const unsigned = external.filter((m) => m.ndaRequired && !m.ndaSigned);
   return (
     <div className="grid grid-cols-1 gap-6 xl:grid-cols-[1fr_380px]">
       <div>
         <Alert>{a.error}</Alert>
         {a.message && <Alert kind="success">{a.message}</Alert>}
         <div className="card px-5 py-4">
-          <div className="flex items-center gap-2 text-sm text-brand-mist"><Toggle checked={req} onChange={setReq} />进入数据室前必须在线签署 NDA（项目管理员除外）<span className="ml-auto font-num text-2xs text-brand-sage">当前版本 v{settings.ndaVersion}</span></div>
+          <div className="flex items-center gap-2 text-sm text-brand-mist"><Toggle checked={req} onChange={setReq} />新邀请默认要求在线签署 NDA<span className="ml-auto font-num text-2xs text-brand-sage">当前版本 v{settings.ndaVersion}</span></div>
+          <p className="mt-1 text-2xs leading-relaxed text-brand-sage">是否需要在线签署 NDA 按每位成员单独设置：在「成员与邀请」中邀请时选择，或在成员列表的 NDA 开关中修改；线下已签署的成员可关闭。此开关只决定邀请框中的默认值。</p>
           <div className="mt-4 flex flex-wrap items-center gap-1.5 text-xs text-brand-sage">载入标准模板：
             {(Object.keys(NDA_TEMPLATES) as NdaLang[]).map((k) => (
               <ConfirmButton key={k} className="rounded border border-line px-2 py-0.5 text-2xs hover:border-brand-sage hover:text-brand-paper" title={`载入${NDA_TEMPLATES[k].label}模板`} confirmText="载入"
@@ -455,16 +473,16 @@ function NdaTab({ projectId, settings, signatures, members }: { projectId: strin
             {TAGS.map((t) => <button key={t} type="button" className="rounded border border-line px-1.5 py-0.5 text-2xs hover:border-brand-sage hover:text-brand-paper" onClick={() => insert(t)}>{`{{${t}}}`}</button>)}
           </div>
           <textarea ref={setTa} className="input mt-2 h-[420px] text-[13px] leading-6" value={tpl} onChange={(e) => setTpl(e.target.value)} />
-          <label className="mt-3 flex items-center gap-2 text-xs text-brand-mist"><input type="checkbox" checked={bump} onChange={(e) => setBump(e.target.checked)} />发布为新版本（要求所有成员重新签署）</label>
-          <p className="mt-1 text-2xs text-brand-sage">已开启签署时修改标题或正文，会自动发布新版本。</p>
+          <label className="mt-3 flex items-center gap-2 text-xs text-brand-mist"><input type="checkbox" checked={bump} onChange={(e) => setBump(e.target.checked)} />发布为新版本（需在线签署的成员须重新签署）</label>
+          <p className="mt-1 text-2xs text-brand-sage">修改标题或正文后保存，会自动发布新版本。</p>
           <div className="mt-4 flex justify-end">
             <button className="btn-primary" disabled={a.pending} onClick={() => a.exec(() => saveNda(projectId, { required: req, title, template: tpl, bump }), () => { setBump(false); router.refresh(); })}>{a.pending ? "保存中…" : "保存 NDA 设置"}</button>
           </div>
         </div>
       </div>
       <div>
-        <div className="mb-2 flex items-center justify-between text-sm font-medium text-brand-paper">签署记录<span className="text-2xs font-normal text-brand-sage">v{settings.ndaVersion} 未签 {unsigned.length} / {external.length}</span></div>
-        {unsigned.length > 0 && req && <div className="mb-2 text-2xs text-warn">未签署：{unsigned.map((m) => m.name).join("、")}</div>}
+        <div className="mb-2 flex items-center justify-between text-sm font-medium text-brand-paper">签署记录<span className="text-2xs font-normal text-brand-sage">v{settings.ndaVersion} 待签 {unsigned.length} / 需签 {external.filter((m) => m.ndaRequired).length}</span></div>
+        {unsigned.length > 0 && <div className="mb-2 text-2xs text-warn">需签未签：{unsigned.map((m) => m.name).join("、")}</div>}
         <div className="card max-h-[640px] divide-y divide-line overflow-y-auto">
           {signatures.length === 0 && <div className="px-4 py-8 text-center text-xs text-brand-sage">暂无签署记录</div>}
           {signatures.map((s) => (

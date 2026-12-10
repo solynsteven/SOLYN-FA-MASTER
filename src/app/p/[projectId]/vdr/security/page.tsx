@@ -24,7 +24,7 @@ export default async function VdrSecurityPage({ params, searchParams }: { params
 
   const members = await db.select({
     userId: users.id, name: users.name, email: users.email, isActive: users.isActive, mfa: users.mfaEnabled, lastLoginAt: users.lastLoginAt,
-    role: projectMembers.role, group: projectMembers.vdrGroup, organization: projectMembers.organization, accessExpiresAt: projectMembers.accessExpiresAt,
+    role: projectMembers.role, group: projectMembers.vdrGroup, organization: projectMembers.organization, accessExpiresAt: projectMembers.accessExpiresAt, ndaRequired: projectMembers.ndaRequired,
   }).from(projectMembers).innerJoin(users, eq(users.id, projectMembers.userId)).where(eq(projectMembers.projectId, projectId)).orderBy(users.name);
   const uids = members.map((m) => m.userId);
   const [sessions, sigs, invites, issues, events] = await Promise.all([
@@ -60,12 +60,13 @@ export default async function VdrSecurityPage({ params, searchParams }: { params
             accessExpiresAt: m.accessExpiresAt?.toISOString() ?? null, lastLoginAt: m.lastLoginAt?.toISOString() ?? null,
             sessions: ss.map((s) => ({ id: s.id, ip: s.ip, ua: s.userAgent, mfa: s.mfa, lastSeenAt: s.lastSeenAt.toISOString(), createdAt: s.createdAt.toISOString() })),
             ndaSigned: sigs.some((s) => s.userId === m.userId && s.version === settings.ndaVersion),
+            ndaRequired: m.ndaRequired,
           };
         })}
         invites={invites.map((v) => ({
           id: v.id, email: v.email, name: v.name, group: v.groupCode, organization: v.organization, status: v.status === "pending" && v.expiresAt.getTime() < now ? "expired" : v.status,
           expiresAt: v.expiresAt.toISOString(), accessExpiresAt: v.accessExpiresAt?.toISOString() ?? null, createdAt: v.createdAt.toISOString(), acceptedAt: v.acceptedAt?.toISOString() ?? null,
-          shareFile: v.shareFileId ? fileNames.get(v.shareFileId) ?? "（已删除的文件）" : null,
+          shareFile: v.shareFileId ? fileNames.get(v.shareFileId) ?? "（已删除的文件）" : null, requireNda: v.requireNda,
         }))}
         settings={settings}
         wmFieldLabels={WM_FIELD_LABEL}

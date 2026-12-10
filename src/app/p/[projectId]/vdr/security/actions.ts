@@ -58,7 +58,7 @@ export async function saveGroup(projectId: string, g: GroupInput) {
     const from = toDate(p.accessFrom), until = toDate(p.accessUntil);
     if (from && until && from >= until) throw new Error("访问开始时间须早于到期时间");
     const policy: VdrGroupPolicy = {
-      requireMfa: !!p.requireMfa, requireNda: !!p.requireNda, ipAllowlist, emailDomains, window: w,
+      requireMfa: !!p.requireMfa, ipAllowlist, emailDomains, window: w,
       accessFrom: from?.toISOString() ?? null, accessUntil: until?.toISOString() ?? null,
       maxSessions: p.maxSessions && p.maxSessions > 0 ? Math.min(20, Math.floor(p.maxSessions)) : null,
     };
@@ -110,6 +110,18 @@ export async function updateMemberAccess(projectId: string, userId: string, inpu
   }, "已保存");
 }
 
+/** 按成员设置是否需要在线签署 NDA（线下已签署的可关闭） */
+export async function setMemberNda(projectId: string, userId: string, required: boolean) {
+  return run(async () => {
+    const actor = await mgr(projectId);
+    const r = await db.update(projectMembers).set({ ndaRequired: required })
+      .where(and(eq(projectMembers.projectId, projectId), eq(projectMembers.userId, userId))).returning({ u: projectMembers.userId });
+    if (!r.length) throw new Error("该用户不是本项目成员");
+    await logVdr(projectId, actor.id, "member_update", { detail: { userId, ndaRequired: required } });
+    refresh(projectId);
+  }, required ? "已设为需要在线签署 NDA" : "已设为免于在线签署（线下已签署）");
+}
+
 export async function revokeSessions(projectId: string, userId: string) {
   return run(async () => {
     const actor = await mgr(projectId);
@@ -123,13 +135,13 @@ export async function revokeSessions(projectId: string, userId: string) {
   }, "已强制下线该用户的全部会话");
 }
 
-export async function inviteMember(projectId: string, input: { email: string; name: string; group: string; organization: string; accessExpiresAt: string | null; linkDays: number; note: string }) {
+export async function inviteMember(projectId: string, input: { email: string; name: string; group: string; organization: string; accessExpiresAt: string | null; linkDays: number; note: string; requireNda: boolean }) {
   return run(async () => {
     const actor = await mgr(projectId);
     if (!input.group) throw new Error("请选择权限组");
     const r = await createInvitation({
       projectId, email: input.email, name: input.name.trim() || null, groupCode: input.group, organization: input.organization.trim() || null,
-      accessExpiresAt: toDate(input.accessExpiresAt), linkDays: Math.min(30, Math.max(1, input.linkDays || 7)), note: input.note.trim() || null, actor,
+      accessExpiresAt: toDate(input.accessExpiresAt), linkDays: Math.min(30, Math.max(1, input.linkDays || 7)), note: input.note.trim() || null, actor, requireNda: !!input.requireNda,
     });
     refresh(projectId);
     return { link: r.link, mailed: r.mailed, mailError: r.mailError ?? null };
@@ -144,7 +156,7 @@ export async function resendInvitation(projectId: string, id: string) {
     if (!inv || inv.status === "accepted") throw new Error("该邀请不可重发");
     const r = await createInvitation({
       projectId, email: inv.email, name: inv.name, groupCode: inv.groupCode, organization: inv.organization, accessExpiresAt: inv.accessExpiresAt,
-      linkDays: 7, shareFileId: inv.shareFileId, shareCaps: inv.shareCaps, note: inv.note, actor,
+      linkDays: 7, shareFileId: inv.shareFileId, shareCaps: inv.shareCaps, note: inv.note, actor, requireNda: inv.requireNda,
     });
     refresh(projectId);
     return { link: r.link, mailed: r.mailed, mailError: r.mailError ?? null };
@@ -161,7 +173,7 @@ export async function revokeInvitation(projectId: string, id: string) {
 }
 
 /** 修改尚未接受的邀请：权限组、姓名、机构、访问到期，可顺带延长邀请链接有效期（链接本身不变） */
-export async function updateInvitation(projectId: string, id: string, input: { group: string; name: string; organization: string; accessExpiresAt: string | null; extendDays: number | null }) {
+export async function updateInvitation(projectId: string, id: string, input: { group: string; name: string; organization: string; accessExpiresAt: string | null; extendDays: number | null; requireNda: boolean }) {
   return run(async () => {
     const actor = await mgr(projectId);
     const [inv] = await db.select().from(vdrInvitations).where(and(eq(vdrInvitations.id, id), eq(vdrInvitations.projectId, projectId)));
@@ -181,10 +193,10 @@ export async function updateInvitation(projectId: string, id: string, input: { g
     const accessExpiresAt = toDate(input.accessExpiresAt);
     const days = input.extendDays && input.extendDays > 0 ? Math.min(30, Math.round(input.extendDays)) : null;
     await db.update(vdrInvitations).set({
-      groupCode: group, name: input.name.trim() || null, organization: input.organization.trim() || null, accessExpiresAt,
+      groupCode: group, name: input.name.trim() || null, organization: input.organization.trim() || null, accessExpiresAt, requireNda: !!input.requireNda,
       ...(days ? { expiresAt: new Date(Date.now() + days * 86400_000) } : {}),
     }).where(eq(vdrInvitations.id, id));
-    await logVdr(projectId, actor.id, "invite_update", { detail: { id, email: inv.email, from: inv.groupCode, group, extendDays: days } });
+    await logVdr(projectId, actor.id, "invite_update", { detail: { id, email: inv.email, from: inv.groupCode, group, extendDays: days, requireNda: !!input.requireNda } });
     refresh(projectId);
   }, "邀请已更新");
 }
@@ -199,7 +211,7 @@ export async function saveNda(projectId: string, input: { required: boolean; tit
     const template = input.template.trim();
     if (input.required && template.length < 20) throw new Error("NDA 正文过短");
     const changed = title !== cur.ndaTitle || template !== cur.ndaTemplate.trim();
-    const version = input.bump || (changed && cur.ndaRequired) ? cur.ndaVersion + 1 : cur.ndaVersion;
+    const version = input.bump || changed ? cur.ndaVersion + 1 : cur.ndaVersion;
     await db.insert(vdrSettings).values({ projectId, ndaRequired: input.required, ndaTitle: title, ndaTemplate: template, ndaVersion: version, updatedBy: actor.id })
       .onConflictDoUpdate({ target: vdrSettings.projectId, set: { ndaRequired: input.required, ndaTitle: title, ndaTemplate: template, ndaVersion: version, updatedBy: actor.id, updatedAt: new Date() } });
     await logVdr(projectId, actor.id, "settings_update", { detail: { nda: { required: input.required, version } } });

@@ -56,6 +56,8 @@ export const projectMembers = pgTable(
     organization: text("organization"),
     /** 成员级访问到期（到点自动无法进入 VDR） */
     accessExpiresAt: timestamp("access_expires_at", { withTimezone: true }),
+    /** 进入 VDR 前是否需要在线签署 NDA（按人设置；线下已签署的可关闭） */
+    ndaRequired: boolean("nda_required").notNull().default(false),
     invitedBy: uuid("invited_by"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
@@ -342,7 +344,8 @@ export const vdrEvents = pgTable(
 
 export type VdrGroupPolicy = {
   requireMfa?: boolean;
-  requireNda?: boolean; // 即使项目未开启 NDA，本组成员也必须先签署
+  /** @deprecated v0.8.15 起改为按成员设置（project_members.nda_required），此字段不再生效 */
+  requireNda?: boolean;
   ipAllowlist?: string[]; // IPv4 / IPv6 / CIDR
   emailDomains?: string[]; // 如 buyer-a.co.jp
   window?: { days: number[]; start: string; end: string; tz: string } | null; // 访问时段（周一=1 … 周日=7）
@@ -401,6 +404,8 @@ export const vdrInvitations = pgTable(
     tokenHash: text("token_hash").notNull(),
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(), // 邀请链接有效期
     accessExpiresAt: timestamp("access_expires_at", { withTimezone: true }), // 接受后的访问到期
+    /** 接受邀请后是否需要在线签署 NDA */
+    requireNda: boolean("require_nda").notNull().default(true),
     status: text("status").$type<"pending" | "accepted" | "revoked">().notNull().default("pending"),
     /** 外部分享：仅开放某个文件 */
     shareFileId: uuid("share_file_id"),

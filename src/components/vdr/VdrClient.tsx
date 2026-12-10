@@ -362,7 +362,7 @@ export function VdrClient(p: Props) {
           inherited={dialog.type === "file" ? secInherit(dialog.folderId, {}) : dialog.folderId !== dialog.id ? secInherit(dialog.folderId, null) : { fence: false, downloadModes: ["watermark", "irm"], irmExpiryDays: 30, irmPrintLimit: 0 }}
           onClose={() => setDialog(null)} />
       )}
-      {dialog?.k === "share" && <ShareDialog projectId={projectId} file={dialog.file} canPrint={canManage || has(dialog.file.caps, "print")} onClose={() => setDialog(null)} />}
+      {dialog?.k === "share" && <ShareDialog projectId={projectId} file={dialog.file} canPrint={canManage || has(dialog.file.caps, "print")} canWaiveNda={canManage} onClose={() => setDialog(null)} />}
       {dialog?.k === "move" && (
         <MoveDialog projectId={projectId} folders={view.folders} currentId={current} isManager={canManage}
           files={curFiles.filter((f) => selFiles.has(f.id))} dirs={subFolders.filter((f) => selDirs.has(f.id))}
