@@ -5,12 +5,13 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import {
   LayoutDashboard, ListChecks, FileSearch, Calculator, MessagesSquare, FolderLock, Settings2, ShieldCheck,
-  Users, KeyRound, FolderKanban, ScrollText, LogOut, ChevronsUpDown, ArrowLeft, CircleUser, Check, FileLock2,
+  Users, KeyRound, FolderKanban, ScrollText, LogOut, ChevronsUpDown, ArrowLeft, CircleUser, Check, FileLock2, ExternalLink,
 } from "lucide-react";
 import { Logo } from "./Logo";
 import { cn } from "./ui";
 import { MODULES } from "@/lib/modules";
 import { logoutAction } from "@/app/(auth)/actions";
+import { projectLink, newTabProps, type Sites } from "@/lib/site-links";
 
 const MODULE_ICON: Record<string, typeof LayoutDashboard> = {
   home: LayoutDashboard, fa: ListChecks, dd: FileSearch, fdd: Calculator, qa: MessagesSquare, vdr: FolderLock,
@@ -19,10 +20,13 @@ const MODULE_ICON: Record<string, typeof LayoutDashboard> = {
 export type SidebarProps = {
   user: { name: string; email: string; globalRole: string };
   roleLabel: string;
-  projects: { id: string; name: string; code: string }[];
-  current?: { id: string; name: string; code: string; canManage: boolean; modules: string[] };
+  projects: { id: string; name: string; code: string; kind?: string }[];
+  current?: { id: string; name: string; code: string; canManage: boolean; modules: string[]; kind?: string };
   mode: "project" | "admin" | "home";
+  sites?: Sites;
 };
+
+const NO_SITES: Sites = { onVdr: false, fa: "", vdr: "" };
 
 function NavItem({ href, icon: Icon, label, tag, exact }: { href: string; icon: typeof LayoutDashboard; label: string; tag?: string; exact?: boolean }) {
   const path = usePathname();
@@ -52,7 +56,9 @@ function Section({ title, children }: { title: string; children: React.ReactNode
   );
 }
 
-function ProjectSwitcher({ projects, current }: Pick<SidebarProps, "projects" | "current">) {
+function ProjectSwitcher({ projects: all, current, sites = NO_SITES }: Pick<SidebarProps, "projects" | "current" | "sites">) {
+  // VDR 站点只列 VDR 项目；FA 主站列全部，VDR 项目新开窗口进入 VDR 站点
+  const projects = sites.onVdr ? all.filter((p) => p.kind === "vdr") : all;
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const router = useRouter();
@@ -79,20 +85,26 @@ function ProjectSwitcher({ projects, current }: Pick<SidebarProps, "projects" | 
       {open && (
         <div className="absolute left-0 right-0 top-full z-30 mt-1 max-h-80 overflow-y-auto rounded-md border border-line-strong bg-ink-850 p-1 shadow-panel">
           {projects.length === 0 && <div className="px-2.5 py-2 text-xs text-brand-sage">暂无可访问项目</div>}
-          {projects.map((p) => (
-            <button
-              key={p.id}
-              onClick={() => {
-                setOpen(false);
-                router.push(`/p/${p.id}`);
-              }}
-              className="flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-left text-[13px] text-brand-mist hover:bg-ink-700"
-            >
-              <span className="flex-1 truncate">{p.name}</span>
-              <span className="text-[10px] text-brand-sage">{p.code}</span>
-              {current?.id === p.id && <Check size={13} className="text-brand-sage" />}
-            </button>
-          ))}
+          {projects.map((p) => {
+            const l = projectLink(p, sites);
+            return (
+              <button
+                key={p.id}
+                onClick={() => {
+                  setOpen(false);
+                  if (l.newTab) window.open(l.href, "_blank", "noopener");
+                  else router.push(l.href);
+                }}
+                className="flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-left text-[13px] text-brand-mist hover:bg-ink-700"
+              >
+                <span className="flex-1 truncate">{p.name}</span>
+                {p.kind === "vdr" && !sites.onVdr && <span className="rounded border border-line-strong px-1 text-[9px] leading-[14px] text-brand-sage">VDR</span>}
+                <span className="text-[10px] text-brand-sage">{p.code}</span>
+                {l.newTab && <ExternalLink size={11} className="text-brand-sage" />}
+                {current?.id === p.id && <Check size={13} className="text-brand-sage" />}
+              </button>
+            );
+          })}
           <div className="my-1 h-px bg-line" />
           <Link href="/" onClick={() => setOpen(false)} className="block rounded px-2.5 py-1.5 text-xs text-brand-sage hover:bg-ink-700 hover:text-brand-paper">
             全部项目
@@ -103,15 +115,16 @@ function ProjectSwitcher({ projects, current }: Pick<SidebarProps, "projects" | 
   );
 }
 
-export function Sidebar({ user, roleLabel, projects, current, mode }: SidebarProps) {
+export function Sidebar({ user, roleLabel, projects, current, mode, sites = NO_SITES }: SidebarProps) {
   const isSuper = user.globalRole === "super_admin";
+  const vdrLook = sites.onVdr || current?.kind === "vdr";
   return (
     <aside className="fixed inset-y-0 left-0 z-30 flex w-[248px] flex-col border-r border-line bg-ink-900">
       <div className="flex h-[60px] items-center justify-between border-b border-line px-5">
         <Link href="/" aria-label="首页">
           <Logo variant="white" height={26} />
         </Link>
-        <span className="text-[10px] font-semibold tracking-[0.22em] text-brand-sage">FA MASTER</span>
+        <span className="text-[10px] font-semibold tracking-[0.22em] text-brand-sage">{vdrLook ? "DATA ROOM" : "FA MASTER"}</span>
       </div>
 
       <nav className="flex-1 overflow-y-auto px-3 py-4">
@@ -130,7 +143,7 @@ export function Sidebar({ user, roleLabel, projects, current, mode }: SidebarPro
           </>
         ) : (
           <>
-            <ProjectSwitcher projects={projects} current={current} />
+            <ProjectSwitcher projects={projects} current={current} sites={sites} />
             {current ? (
               <>
                 <Section title="业务模块">
@@ -162,7 +175,15 @@ export function Sidebar({ user, roleLabel, projects, current, mode }: SidebarPro
             </Section>
             {isSuper && (
               <Section title="系统">
-                <NavItem href="/admin" icon={ShieldCheck} label="全局管理后台" />
+                {sites.onVdr && sites.fa ? (
+                  <a href={`${sites.fa}/admin`} {...newTabProps(true)} className="flex items-center gap-2.5 rounded-md px-2.5 py-[7px] text-[13px] text-brand-mist/75 transition hover:bg-ink-850 hover:text-brand-paper">
+                    <ShieldCheck size={15} className="text-brand-sage" />
+                    <span className="flex-1 truncate">全局管理后台</span>
+                    <ExternalLink size={12} className="text-brand-sage" />
+                  </a>
+                ) : (
+                  <NavItem href="/admin" icon={ShieldCheck} label="全局管理后台" />
+                )}
               </Section>
             )}
           </>

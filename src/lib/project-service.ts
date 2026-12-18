@@ -6,7 +6,7 @@ import { DEFAULT_FIELDS } from "./fields";
 import { MODULES, TRACKER_MODULES, type TrackerModuleKey } from "./modules";
 
 export async function createProjectWithDefaults(
-  input: { code: string; name: string; clientName?: string | null; dealType?: string | null; description?: string | null },
+  input: { code: string; name: string; clientName?: string | null; dealType?: string | null; description?: string | null; kind?: "fa" | "vdr" },
   enabledModules: string[],
   createdBy: string,
 ) {

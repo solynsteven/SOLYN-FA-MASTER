@@ -5,17 +5,20 @@ import { redirect, notFound } from "next/navigation";
 import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { users, projects, projectMembers, projectModules, auditLogs, userSessions, vdrGroups } from "@/db/schema";
-import { readSession } from "./session";
+import { readSessions } from "./session";
 import type { ModuleKey } from "./modules";
 
 export type ProjectRole = "super_admin" | "project_admin" | "member";
 
 /** 当前会话：JWT 有效且 user_sessions 中未被撤销（强制下线 / 退出登录后立即失效） */
 export const getCurrentSession = cache(async () => {
-  const s = await readSession();
-  if (!s?.sid) return null; // 旧版令牌（无会话记录）需重新登录
-  const [row] = await db.select().from(userSessions).where(eq(userSessions.id, s.sid)).limit(1);
-  if (!row || row.revokedAt || row.userId !== s.sub) return null;
+  let row: typeof userSessions.$inferSelect | undefined;
+  for (const s of await readSessions()) {
+    if (!s.sid) continue; // 旧版令牌（无会话记录）需重新登录
+    const [r] = await db.select().from(userSessions).where(eq(userSessions.id, s.sid)).limit(1);
+    if (r && !r.revokedAt && r.userId === s.sub) { row = r; break; }
+  }
+  if (!row) return null;
   if (Date.now() - row.lastSeenAt.getTime() > 2 * 60 * 1000) {
     await db.update(userSessions).set({ lastSeenAt: new Date() }).where(eq(userSessions.id, row.id)).catch(() => null);
   }
@@ -64,6 +67,11 @@ export const getProjectAccess = cache(async (projectId: string) => {
   if (!role) return null;
   const mods = await db.select().from(projectModules).where(eq(projectModules.projectId, projectId));
   const enabled = new Set(mods.filter((m) => m.enabled).map((m) => m.moduleKey as ModuleKey));
+  // 独立 VDR 项目只有数据室一个模块
+  if (project.kind === "vdr") {
+    enabled.clear();
+    enabled.add("vdr");
+  }
   // 外部成员（买方 / 顾问 / 自定义组 / 外部分享）只能使用数据室与问答
   let external = false;
   if (role === "member" && vdrGroup) {
@@ -100,6 +108,8 @@ export async function assertSuperAdmin() {
 export async function audit(actorId: string | null, action: string, detail: Record<string, unknown> = {}, projectId?: string | null) {
   await db.insert(auditLogs).values({ actorId, action, detail, projectId: projectId ?? null });
 }
+
+export { userCategory, CATEGORY_LABEL } from "./user-category";
 
 export const ROLE_LABEL: Record<string, string> = {
   super_admin: "全局管理员",

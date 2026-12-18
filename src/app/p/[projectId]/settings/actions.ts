@@ -7,7 +7,10 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { db } from "@/db";
 import { users, projects, projectMembers, projectModules, fieldDefinitions, trackerItems } from "@/db/schema";
-import type { FieldType, FieldRole } from "@/db/schema";
+import type { FieldType, FieldRole, VdrBrand } from "@/db/schema";
+import { randomUUID } from "node:crypto";
+import { storageMode, saveLocal, putStored, deleteStored, STORAGE_MISSING } from "@/lib/vdr/storage";
+import { BRAND_MAX_BYTES, BRAND_MIME } from "@/lib/vdr/brand";
 import { assertProject, audit } from "@/lib/auth";
 import { run } from "@/lib/action";
 import { MODULES, isTrackerModule } from "@/lib/modules";
@@ -70,10 +73,12 @@ export async function addMember(projectId: string, input: z.input<typeof addSche
     if (!u) {
       if (!d.name || !d.password) throw new Error("NEED_CREATE");
       if (d.password.length < 8) throw new Error("初始密码至少 8 位");
-      [u] = await db.insert(users).values({ email: d.email, name: d.name, passwordHash: await bcrypt.hash(d.password, 10) }).returning();
+      // 以项目管理员身份新建的为内部账号；以项目用户身份新建的为外部普通用户（内部同事可由全局管理员在用户管理中调整类型）
+      [u] = await db.insert(users).values({ email: d.email, name: d.name, passwordHash: await bcrypt.hash(d.password, 10), accountType: d.role === "project_admin" ? "staff" : "external" }).returning();
       await audit(a.user.id, "user.create", { email: u.email, via: "project" }, projectId);
     }
     if (u.globalRole === "super_admin") throw new Error("该用户是全局管理员，已可访问全部项目");
+    if (d.role === "project_admin" && u.accountType === "external") throw new Error("该用户是外部普通用户，不能设为项目管理员");
     const [exists] = await db.select().from(projectMembers).where(and(eq(projectMembers.projectId, projectId), eq(projectMembers.userId, u.id)));
     if (exists) throw new Error("该用户已在项目中");
     await db.insert(projectMembers).values({ projectId, userId: u.id, role: d.role });
@@ -86,6 +91,10 @@ export async function updateMemberRole(projectId: string, userId: string, role: 
   return run(async () => {
     const a = await assertProject(projectId, true);
     if (userId === a.user.id && a.role === "project_admin" && role !== "project_admin") throw new Error("不能降级自己的项目管理员权限");
+    if (role === "project_admin") {
+      const [u] = await db.select({ accountType: users.accountType }).from(users).where(eq(users.id, userId));
+      if (u?.accountType === "external") throw new Error("该用户是外部普通用户，不能设为项目管理员");
+    }
     await db.update(projectMembers).set({ role }).where(and(eq(projectMembers.projectId, projectId), eq(projectMembers.userId, userId)));
     await audit(a.user.id, "member.update", { userId, role }, projectId);
     refresh(projectId);
@@ -241,4 +250,51 @@ export async function updateMemberVdr(projectId: string, userId: string, input: 
     await audit(a.user.id, "member.vdr", { userId, ...input }, projectId);
     refresh(projectId);
   }, "已保存");
+}
+
+/* --------------------------- VDR 登录页品牌 --------------------------- */
+
+/** 上传 / 更新 VDR 登录页品牌区（16:9 图片 + 标题 / 副标题）；file 为空时只更新文字，remove=1 时移除图片 */
+export async function saveVdrBrand(projectId: string, fd: FormData) {
+  return run(async () => {
+    const a = await assertProject(projectId, true);
+    const [cur] = await db.select({ settings: projects.settings }).from(projects).where(eq(projects.id, projectId));
+    const settings = cur?.settings ?? {};
+    const prev = settings.vdrBrand ?? {};
+    const next: VdrBrand = {
+      ...prev,
+      title: String(fd.get("title") ?? "").trim().slice(0, 60) || null,
+      subtitle: String(fd.get("subtitle") ?? "").trim().slice(0, 140) || null,
+    };
+    const file = fd.get("file");
+    const remove = fd.get("remove") === "1";
+    const old = prev.key && prev.storage ? { storage: prev.storage, key: prev.key } : null;
+    if (file instanceof File && file.size > 0) {
+      if (!BRAND_MIME.includes(file.type)) throw new Error("仅支持 PNG、JPG、WebP 图片");
+      if (file.size > BRAND_MAX_BYTES) throw new Error("图片不能超过 8MB");
+      const mode = storageMode();
+      if (mode === "none") throw new Error(STORAGE_MISSING);
+      const buf = Buffer.from(await file.arrayBuffer());
+      const ext = file.type === "image/png" ? "png" : file.type === "image/webp" ? "webp" : "jpg";
+      const key = `vdr-brand/${projectId}/${randomUUID()}.${ext}`;
+      if (mode === "local") {
+        await saveLocal(key, buf);
+        next.key = key;
+      } else {
+        next.key = await putStored(key, buf);
+      }
+      next.storage = mode;
+      next.mime = file.type;
+      next.v = Date.now();
+    } else if (remove) {
+      next.key = null;
+      next.storage = undefined;
+      next.mime = null;
+      next.v = Date.now();
+    }
+    await db.update(projects).set({ settings: { ...settings, vdrBrand: next }, updatedAt: new Date() }).where(eq(projects.id, projectId));
+    if (old && (remove || next.key !== old.key)) await deleteStored(old.storage, old.key).catch(() => null);
+    await audit(a.user.id, "project.vdr_brand", { image: !!next.key, title: next.title }, projectId);
+    refresh(projectId);
+  }, "登录页品牌已保存");
 }

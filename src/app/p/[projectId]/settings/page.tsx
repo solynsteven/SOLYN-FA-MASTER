@@ -11,10 +11,21 @@ import { listFields, listProjectMembers, countItems } from "@/lib/queries";
 import { PageHeader } from "@/components/PageHeader";
 import { cn } from "@/lib/cn";
 import { InfoTab, ModulesTab } from "./InfoTabs";
+import { BrandTab } from "./BrandTab";
+import { loadLoginBrand } from "@/lib/vdr/brand";
+import { siteBases, requestOrigin } from "@/lib/site";
+import { externalProject } from "@/lib/project-mask";
 import { MembersTab } from "./MembersTab";
 import { FieldsTabKeyed as FieldsTab } from "./FieldsTab";
 
 export const metadata = { title: "项目管理" };
+
+const VDR_TABS = [
+  { k: "members", l: "成员与权限" },
+  { k: "brand", l: "登录页品牌" },
+  { k: "vdr-bin", l: "VDR 回收站" },
+  { k: "info", l: "基本信息" },
+];
 
 const TABS = [
   { k: "members", l: "成员与权限" },
@@ -29,8 +40,9 @@ const TABS = [
 export default async function SettingsPage({ params, searchParams }: { params: Promise<{ projectId: string }>; searchParams: Promise<{ tab?: string }> }) {
   const { projectId } = await params;
   const { tab: t } = await searchParams;
-  const tab = TABS.some((x) => x.k === t) ? t! : "members";
   const { project, user, role } = await requireProject(projectId, { manage: true });
+  const tabs = project.kind === "vdr" ? VDR_TABS : TABS;
+  const tab = tabs.some((x) => x.k === t) ? t! : "members";
 
   let body: React.ReactNode = null;
   if (tab === "members") {
@@ -40,7 +52,7 @@ export default async function SettingsPage({ params, searchParams }: { params: P
         projectId={projectId}
         groups={groups.map((g) => ({ code: g.code, name: g.name }))}
         meId={user.id}
-        members={members.map((m) => ({ userId: m.userId, name: m.name, email: m.email, title: m.title ?? "", role: m.role, isActive: m.isActive, joinedAt: m.joinedAt.toISOString(), vdrGroup: m.vdrGroup, organization: m.organization }))}
+        members={members.map((m) => ({ userId: m.userId, name: m.name, email: m.email, title: m.title ?? "", role: m.role, accountType: m.accountType, isActive: m.isActive, joinedAt: m.joinedAt.toISOString(), vdrGroup: m.vdrGroup, organization: m.organization }))}
       />
     );
   } else if (tab === "fa" || tab === "dd" || tab === "qa") {
@@ -79,6 +91,18 @@ export default async function SettingsPage({ params, searchParams }: { params: P
       })),
     ].sort((a, b) => b.deletedAt.localeCompare(a.deletedAt));
     body = <VdrBinTab projectId={projectId} rows={rows} />;
+  } else if (tab === "brand") {
+    const b = await loadLoginBrand(projectId);
+    const base = (await siteBases()).vdr || (await requestOrigin());
+    const s = project.settings?.vdrBrand;
+    body = (
+      <BrandTab
+        projectId={projectId}
+        brand={{ imageUrl: b.imageUrl ?? null, title: s?.title ?? "", subtitle: s?.subtitle ?? "" }}
+        defaultTitle={externalProject(project).name}
+        loginUrl={`${base}/vdr-login?room=${projectId}`}
+      />
+    );
   } else if (tab === "modules") {
     const mods = await db.select().from(projectModules).where(eq(projectModules.projectId, projectId));
     body = <ModulesTab projectId={projectId} enabled={mods.filter((m) => m.enabled).map((m) => m.moduleKey)} />;
@@ -91,10 +115,10 @@ export default async function SettingsPage({ params, searchParams }: { params: P
       <PageHeader
         eyebrow={`${project.code} · Project Settings`}
         title="项目管理"
-        desc={role === "super_admin" ? "您以全局管理员身份管理本项目" : "项目管理员可维护成员、字段定义与启用模块"}
+        desc={`${project.kind === "vdr" ? "VDR 项目 · " : ""}${role === "super_admin" ? "您以全局管理员身份管理本项目" : project.kind === "vdr" ? "项目管理员可维护成员、登录页品牌与基本信息" : "项目管理员可维护成员、字段定义与启用模块"}`}
       />
       <div className="mb-5 flex gap-1 border-b border-line">
-        {TABS.map((x) => (
+        {tabs.map((x) => (
           <Link
             key={x.k}
             href={`/p/${projectId}/settings?tab=${x.k}`}

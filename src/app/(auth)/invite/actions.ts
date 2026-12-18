@@ -4,7 +4,8 @@ import bcrypt from "bcryptjs";
 import { eq } from "drizzle-orm";
 import { redirect } from "next/navigation";
 import { db } from "@/db";
-import { users } from "@/db/schema";
+import { users, vdrGroups } from "@/db/schema";
+import { and } from "drizzle-orm";
 import { getCurrentUser, audit } from "@/lib/auth";
 import { findInvitation, invitationState, acceptInvitation } from "@/lib/vdr/invites";
 import { finishLogin } from "@/lib/login";
@@ -41,7 +42,10 @@ export async function acceptWithSignup(token: string, _: InviteState, fd: FormDa
   if (pw !== pw2) return { error: "两次输入的密码不一致" };
   const [exists] = await db.select({ id: users.id }).from(users).where(eq(users.email, inv!.email)).limit(1);
   if (exists) return { error: "该邮箱已有账号，请先登录后再接受邀请" };
-  const [u] = await db.insert(users).values({ email: inv!.email, name, passwordHash: await bcrypt.hash(pw, 10), globalRole: "user" }).returning();
+  // 受邀加入「内部」权限组的为 Solyn 内部（项目管理员类）账号，其余（卖方 / 买方 / 顾问 / 外部分享）为外部普通用户
+  const [g] = inv!.groupCode ? await db.select({ kind: vdrGroups.kind }).from(vdrGroups).where(and(eq(vdrGroups.projectId, inv!.projectId), eq(vdrGroups.code, inv!.groupCode))).limit(1) : [];
+  const accountType = g?.kind === "internal" && inv!.groupCode !== "SHARE" ? "staff" : "external";
+  const [u] = await db.insert(users).values({ email: inv!.email, name, passwordHash: await bcrypt.hash(pw, 10), globalRole: "user", accountType }).returning();
   await audit(u.id, "user.signup_invite", { invitation: inv!.id }, inv!.projectId);
   await acceptInvitation(inv!, u);
   await finishLogin(u, false);

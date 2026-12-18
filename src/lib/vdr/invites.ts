@@ -1,7 +1,8 @@
 import "server-only";
 import { and, eq } from "drizzle-orm";
-import { createHash, randomBytes } from "node:crypto";
-import { headers } from "next/headers";
+import { randomBytes } from "node:crypto";
+import { hashToken } from "./token";
+import { originFor, requestOrigin, faOrigin } from "@/lib/site";
 import { db } from "@/db";
 import { vdrInvitations, vdrGroups, projectMembers, vdrPermissions, projects, type VdrCap, type VdrInvitation, type User } from "@/db/schema";
 import { sendMail, mailHtml } from "@/lib/mail";
@@ -10,22 +11,17 @@ import { levelOf } from "./caps";
 import { externalProject, EXTERNAL_GROUP_KINDS } from "@/lib/project-mask";
 import { logVdr } from "./events";
 
-export const hashToken = (t: string) => createHash("sha256").update(t).digest("hex");
+export { hashToken };
 
+/** 主站地址（SITE_URL，未设置时取当前请求域名） */
 export async function siteOrigin() {
-  // SITE_URL 可能被填成不带 https:// 的域名；邮件里的链接必须是完整网址，否则在网页邮箱中会被当作相对地址打开
-  const env = process.env.SITE_URL?.trim();
-  if (env) {
-    const withProto = /^https?:\/\//i.test(env) ? env : `${/^(localhost|127\.)/.test(env) ? "http" : "https"}://${env}`;
-    try { return new URL(withProto).origin; } catch {}
-  }
-  try {
-    const h = await headers();
-    const host = h.get("x-forwarded-host") ?? h.get("host");
-    const proto = h.get("x-forwarded-proto") ?? (host?.startsWith("localhost") ? "http" : "https");
-    if (host) return `${proto}://${host}`;
-  } catch {}
-  return "http://localhost:3000";
+  return faOrigin() ?? (await requestOrigin());
+}
+
+/** 项目对外链接地址：VDR 项目用 VDR_SITE_URL，FA 项目用 SITE_URL */
+export async function projectOrigin(projectId: string) {
+  const [p] = await db.select({ kind: projects.kind }).from(projects).where(eq(projects.id, projectId));
+  return originFor(p?.kind ?? "fa");
 }
 
 /** 邀请邮件 / 邀请页中显示的项目信息：外部组（买方 / 顾问 / 自定义 / 外部分享）只显示对外名称 */
@@ -68,13 +64,15 @@ export async function createInvitation(i: {
     expiresAt: new Date(Date.now() + Math.max(1, i.linkDays) * 86400_000), accessExpiresAt: i.accessExpiresAt, shareFileId: i.shareFileId ?? null, shareCaps: i.shareCaps ?? null,
     note: i.note ?? null, createdBy: i.actor.id, requireNda: i.requireNda,
   }).returning();
-  const link = `${await siteOrigin()}/invite/${token}`;
+  const [pk] = await db.select({ kind: projects.kind }).from(projects).where(eq(projects.id, i.projectId));
+  const brand = pk?.kind === "vdr" ? "SOLYN VDR" : "SOLYN FA MASTER";
+  const link = `${await originFor(pk?.kind ?? "fa")}/invite/${token}`;
   const [p] = await invitationProjectView(i.projectId, i.groupCode, groups);
-  const r = await sendMail(email, `【SOLYN FA MASTER】邀请您访问「${p?.name ?? ""}」数据室`, mailHtml(
+  const r = await sendMail(email, `【${brand}】邀请您访问「${p?.name ?? ""}」数据室`, mailHtml(
     `${i.actor.name} 邀请您访问数据室`,
     [
       `您好${i.name ? `，${i.name}` : ""}：`,
-      i.shareFileId ? `${i.actor.name} 通过 SOLYN FA MASTER 与您分享了「${p?.name ?? ""}」中的一份文件。` : `您被邀请访问「${p?.name ?? ""}」虚拟数据室${g ? `（权限组：${g.name}）` : ""}。`,
+      i.shareFileId ? `${i.actor.name} 通过 ${brand} 与您分享了「${p?.name ?? ""}」中的一份文件。` : `您被邀请访问「${p?.name ?? ""}」虚拟数据室${g ? `（权限组：${g.name}）` : ""}。`,
       `请点击下方按钮完成账号设置。邀请链接 ${Math.max(1, i.linkDays)} 天内有效，仅限 ${email} 使用。${i.accessExpiresAt ? `访问权限将于 ${i.accessExpiresAt.toLocaleString("zh-CN", { timeZone: "Asia/Tokyo" })} 自动失效。` : ""}`,
       i.requireNda ? "首次进入前需要在线签署保密协议，并可能需要开启二次验证。所有访问均会留痕。" : "首次进入前可能需要开启二次验证。所有访问均会留痕。",
     ],

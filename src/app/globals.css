@@ -4,11 +4,46 @@
 
 :root {
   color-scheme: dark;
+  /* FA 主站（Solyn 品牌手册） */
+  --brand-green: 39 86 66;
+  --brand-pine: 22 54 42;
+  --brand-mid: 63 110 88;
+  --brand-sage: 124 154 139;
+  --brand-mist: 215 224 218;
+  --brand-paper: 250 248 244;
+  --ink-950: 10 26 20;
+  --ink-900: 15 36 28;
+  --ink-850: 18 44 34;
+  --ink-800: 22 54 42;
+  --ink-700: 29 65 51;
+  --ink-600: 36 75 59;
+  --line: 215 224 218;
+  --danger: 200 118 95;
+  --warn: 201 168 101;
+}
+
+/* VDR 站点（Canopy 秘境配色）：深翡翠 #2E5D57 为底色色相，赤陶 #C96C55 为强调，沙丘米 #E5D3BE 为文字 */
+:root[data-theme="vdr"] {
+  --brand-green: 201 108 85;
+  --brand-pine: 46 93 87;
+  --brand-mid: 176 88 67;
+  --brand-sage: 172 160 142;
+  --brand-mist: 229 211 190;
+  --brand-paper: 247 239 229;
+  --ink-950: 11 27 25;
+  --ink-900: 16 37 35;
+  --ink-850: 20 45 42;
+  --ink-800: 25 54 51;
+  --ink-700: 33 67 62;
+  --ink-600: 41 80 74;
+  --line: 229 211 190;
+  --danger: 222 98 116;
+  --warn: 214 176 102;
 }
 
 html, body {
-  background: #0A1A14;
-  color: #FAF8F4;
+  background: rgb(var(--ink-950));
+  color: rgb(var(--brand-paper));
 }
 
 body {
@@ -16,7 +51,7 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
-::selection { background: #3F6E58; color: #FAF8F4; }
+::selection { background: rgb(var(--brand-mid)); color: rgb(var(--brand-paper)); }
 
 /* 细滚动条 */
 * { scrollbar-width: thin; scrollbar-color: rgba(124,154,139,0.35) transparent; }

@@ -10,6 +10,8 @@ const L: Record<string, string> = {
   "project.delete": "删除项目",
   "project.status": "变更项目状态",
   "project.modules": "调整项目启用模块",
+  "project.kind": "修改项目类型（FA / VDR）",
+  "project.vdr_brand": "修改 VDR 登录页品牌",
   "project.fa_start_date": "修改 FA 项目开始日",
   "import.apply": "Excel 导入",
   "member.add": "添加项目成员",

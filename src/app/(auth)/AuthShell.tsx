@@ -40,4 +40,4 @@ export function AuthShell({ children }: { children: ReactNode }) {
 }
 
 export const lightInput =
-  "w-full rounded-md border border-[#D7E0DA] bg-white px-3 py-2.5 text-sm text-[#16362A] outline-none transition placeholder:text-[#7C9A8B] focus:border-[#3F6E58] focus:ring-2 focus:ring-[#3F6E58]/20";
+  "w-full rounded-md border border-[rgb(var(--auth-line,215_224_218))] bg-white px-3 py-2.5 text-sm text-brand-pine outline-none transition placeholder:text-brand-sage focus:border-brand-mid focus:ring-2 focus:ring-brand-mid/20";

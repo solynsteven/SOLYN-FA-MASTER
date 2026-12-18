@@ -36,7 +36,7 @@ Solyn Advisory 投融资并购 FA 工作平台。Next.js 15（App Router）+ Dri
 3. **Vercel**：Import 该仓库，Framework 选 Next.js，并设置：
    - Environment Variables：`DATABASE_URL`、`AUTH_SECRET`、`ENCRYPTION_KEY`（说明见 `.env.example`）
    - VDR 文件静态加密主密钥：`VDR_MASTER_KEY`（`openssl rand -base64 32` 生成，务必离线备份；轮换时旧值放 `VDR_MASTER_KEY_PREVIOUS`）
-   - 邮件（邀请、邮箱验证码、陌生设备告警）：`RESEND_API_KEY`、`MAIL_FROM`（如 `SOLYN FA MASTER <noreply@solynadvisory.com>`，发件域名需在 Resend 验证）；可选 `SITE_URL`（邀请链接使用的站点地址）
+   - 邮件（邀请、邮箱验证码、陌生设备告警）：`RESEND_API_KEY`、`MAIL_FROM`（如 `SOLYN FA MASTER <noreply@solynadvisory.com>`，发件域名需在 Resend 验证）；可选 `SITE_URL`（主站地址）、`VDR_SITE_URL`（VDR 独立站点地址，VDR 项目的登录页 / 邀请 / 分享链接使用）、`SESSION_COOKIE_DOMAIN`（如 `.solynadvisory.com`，两个子域名共享登录状态）
    - Build Command 改为：`npm run vercel-build`（每次部署前自动执行数据库迁移）
 4. 部署完成后访问站点，首次会进入 **/setup** 创建第一个全局管理员。
 

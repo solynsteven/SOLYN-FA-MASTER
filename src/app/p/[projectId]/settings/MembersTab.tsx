@@ -8,7 +8,7 @@ import { addMember, updateMemberRole, removeMember, updateMemberVdr } from "./ac
 import { fmtDate } from "@/lib/format";
 import { genPassword } from "@/app/admin/users/UsersClient";
 
-type M = { userId: string; name: string; email: string; title: string; role: "project_admin" | "member"; isActive: boolean; joinedAt: string; vdrGroup: string | null; organization: string | null };
+type M = { userId: string; name: string; email: string; title: string; role: "project_admin" | "member"; accountType?: string; isActive: boolean; joinedAt: string; vdrGroup: string | null; organization: string | null };
 
 export function MembersTab({ projectId, members, meId, groups }: { projectId: string; members: M[]; meId: string; groups: { code: string; name: string }[] }) {
   const router = useRouter();
@@ -40,8 +40,9 @@ export function MembersTab({ projectId, members, meId, groups }: { projectId: st
                     onChange={(e) => a.exec(() => updateMemberRole(projectId, m.userId, e.target.value as M["role"]), () => router.refresh())}
                   >
                     <option value="member">项目用户</option>
-                    <option value="project_admin">项目管理员</option>
+                    <option value="project_admin" disabled={m.accountType === "external"}>项目管理员{m.accountType === "external" ? "（外部用户不可）" : ""}</option>
                   </select>
+                  {m.accountType === "external" && <div className="mt-1 text-[10px] text-brand-sage">外部普通用户</div>}
                 </td>
                 <td className="td">
                   <select

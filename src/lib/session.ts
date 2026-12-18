@@ -19,7 +19,12 @@ function secret() {
 /** sid = user_sessions 行 id：服务端可随时撤销（强制下线、并发控制） */
 export type SessionPayload = { sub: string; gr: "super_admin" | "user"; sid?: string };
 
-const cookieOpts = (maxAge: number) => ({ httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "lax" as const, path: "/", maxAge });
+/**
+ * SESSION_COOKIE_DOMAIN（如 .solynadvisory.com）：设置后 fa. 与 vdr. 两个子域名共享登录状态；
+ * 不设置则每个域名单独登录。
+ */
+const cookieDomain = () => process.env.SESSION_COOKIE_DOMAIN?.trim() || undefined;
+const cookieOpts = (maxAge: number) => ({ httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "lax" as const, path: "/", maxAge, domain: cookieDomain() });
 
 /** 设备标识：长期 cookie，用于陌生设备识别 */
 export async function deviceId() {
@@ -43,21 +48,31 @@ export async function createSession(payload: { sub: string; gr: "super_admin" | 
   return row;
 }
 
-export async function readSession(): Promise<SessionPayload | null> {
-  const token = (await cookies()).get(SESSION_COOKIE)?.value;
-  if (!token) return null;
-  try {
-    const { payload } = await jwtVerify(token, secret());
-    return payload as unknown as SessionPayload;
-  } catch {
-    return null;
+/**
+ * 读取全部有效的会话令牌：启用共享域名后，浏览器里可能同时存在旧的「仅本域名」cookie 与新的共享 cookie，
+ * 由调用方逐个校验会话记录，取第一个仍有效的。
+ */
+export async function readSessions(): Promise<SessionPayload[]> {
+  const all = (await cookies()).getAll(SESSION_COOKIE);
+  const out: SessionPayload[] = [];
+  for (const c of all) {
+    try {
+      const { payload } = await jwtVerify(c.value, secret());
+      out.push(payload as unknown as SessionPayload);
+    } catch {}
   }
+  return out;
+}
+
+export async function readSession(): Promise<SessionPayload | null> {
+  return (await readSessions())[0] ?? null;
 }
 
 export async function destroySession() {
-  const s = await readSession();
-  if (s?.sid) await db.update(userSessions).set({ revokedAt: new Date(), revokeReason: "logout" }).where(and(eq(userSessions.id, s.sid), isNull(userSessions.revokedAt)));
-  (await cookies()).delete(SESSION_COOKIE);
+  for (const s of await readSessions()) {
+    if (s.sid) await db.update(userSessions).set({ revokedAt: new Date(), revokeReason: "logout" }).where(and(eq(userSessions.id, s.sid), isNull(userSessions.revokedAt)));
+  }
+  (await cookies()).set(SESSION_COOKIE, "", { ...cookieOpts(0), maxAge: 0 });
 }
 
 /* ---------------- 二次验证进行中（密码已通过，等待 MFA） ---------------- */
@@ -77,5 +92,5 @@ export async function readMfaPending(): Promise<{ userId: string; next: string }
   }
 }
 export async function clearMfaPending() {
-  (await cookies()).delete(MFA_COOKIE);
+  (await cookies()).set(MFA_COOKIE, "", { ...cookieOpts(0), maxAge: 0 });
 }

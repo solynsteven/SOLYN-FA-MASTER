@@ -9,7 +9,7 @@ import { lightInput } from "../../AuthShell";
 const btn = "w-full rounded-md bg-brand-green py-2.5 text-sm font-medium text-brand-paper transition hover:bg-brand-pine disabled:opacity-60";
 const errBox = "rounded-md bg-[#C8765F]/10 px-3 py-2 text-xs text-[#9E4F3A]";
 
-export function InviteForms({ token, mode, email, name, meEmail }: { token: string; mode: "accept" | "mismatch" | "login" | "signup"; email: string; name: string; meEmail: string | null }) {
+export function InviteForms({ token, mode, email, name, meEmail, loginPath = "/login" }: { token: string; mode: "accept" | "mismatch" | "login" | "signup"; email: string; name: string; meEmail: string | null; loginPath?: string }) {
   const [state, action, pending] = useActionState(acceptWithSignup.bind(null, token), undefined);
   const [busy, start] = useTransition();
   const [err, setErr] = useState<string | null>(null);
@@ -33,7 +33,7 @@ export function InviteForms({ token, mode, email, name, meEmail }: { token: stri
     return (
       <div className="space-y-3 text-sm text-brand-pine">
         <p>该邮箱已有 FA MASTER 账号，请登录后接受邀请。</p>
-        <Link href={`/login?next=${encodeURIComponent(`/invite/${token}`)}`} className={`${btn} block text-center`}>登录</Link>
+        <Link href={`${loginPath}?next=${encodeURIComponent(`/invite/${token}`)}`} className={`${btn} block text-center`}>登录</Link>
       </div>
     );
   }

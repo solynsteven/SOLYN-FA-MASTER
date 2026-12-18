@@ -7,12 +7,16 @@ import {
 /* ------------------------------------------------------------------ */
 
 /** 全局角色：super_admin = 全局管理员；user = 普通账号（项目内角色见 project_members） */
+export type AccountType = "staff" | "external";
+
 export const users = pgTable("users", {
   id: uuid("id").primaryKey().defaultRandom(),
   email: text("email").notNull().unique(),
   name: text("name").notNull(),
   passwordHash: text("password_hash").notNull(),
   globalRole: text("global_role").$type<"super_admin" | "user">().notNull().default("user"),
+  /** 账号类型（非全局管理员）：staff = 项目管理员类（Solyn 内部，可被设为项目管理员）；external = 外部普通用户（只能是项目用户） */
+  accountType: text("account_type").$type<AccountType>().notNull().default("staff"),
   isActive: boolean("is_active").notNull().default(true),
   title: text("title"),
   lastLoginAt: timestamp("last_login_at", { withTimezone: true }),
@@ -28,6 +32,8 @@ export const users = pgTable("users", {
 /*  项目                                                                */
 /* ------------------------------------------------------------------ */
 
+export type ProjectKind = "fa" | "vdr";
+
 export const projects = pgTable("projects", {
   id: uuid("id").primaryKey().defaultRandom(),
   code: text("code").notNull().unique(), // 项目代号，如 PRJ-QS
@@ -36,6 +42,8 @@ export const projects = pgTable("projects", {
   dealType: text("deal_type"), // 并购 / 融资 / 投资 ...
   description: text("description"),
   status: text("status").$type<"active" | "on_hold" | "closed">().notNull().default("active"),
+  /** 项目类型：fa = FA 管理项目（可启用各模块）；vdr = 独立 VDR 项目（只有数据室模块，走 VDR 独立登录页与配色） */
+  kind: text("kind").$type<ProjectKind>().notNull().default("fa"),
   /** 项目级参数，如 { faStartDate: "2026-10-01" }（FA 计划日期以此为基准自动推算） */
   settings: jsonb("settings").$type<ProjectSettings>().notNull().default({}),
   createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
@@ -91,6 +99,19 @@ export type ProjectSettings = {
   /** 外部成员（买方 / 顾问 / 外部分享）看到的项目名称与代号，避免泄露客户信息 */
   externalName?: string | null;
   externalCode?: string | null;
+  /** VDR 登录页品牌区（16:9 图片 + 可选标题 / 副标题） */
+  vdrBrand?: VdrBrand | null;
+};
+
+export type VdrBrand = {
+  /** 存储位置与 key（local 或 blob），图片走 /vdr-brand/[projectId] 公开读取 */
+  storage?: "blob" | "local";
+  key?: string | null;
+  mime?: string | null;
+  /** 缓存版本号（更新图片时变化） */
+  v?: number;
+  title?: string | null;
+  subtitle?: string | null;
 };
 
 export type FieldRole = "code" | "title" | "category" | "priority" | "status" | "owner" | "due_date" | "start_date" | "progress" | "access" | null;

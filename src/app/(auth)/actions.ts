@@ -18,6 +18,8 @@ export async function loginAction(_: FormState, fd: FormData): Promise<FormState
   const email = String(fd.get("email") ?? "").trim().toLowerCase();
   const password = String(fd.get("password") ?? "");
   const next = String(fd.get("next") ?? "/");
+  const shell = String(fd.get("shell") ?? "");
+  const room = String(fd.get("room") ?? "");
   if (!email || !password) return { error: "请输入邮箱和密码" };
   const [u] = await db.select().from(users).where(eq(users.email, email)).limit(1);
   const ok = u ? await bcrypt.compare(password, u.passwordHash) : false;
@@ -26,10 +28,12 @@ export async function loginAction(_: FormState, fd: FormData): Promise<FormState
     return { error: "邮箱或密码不正确" };
   }
   if (!u.isActive) return { error: "该账号已被停用，请联系管理员" };
-  const dest = next.startsWith("/") && !next.startsWith("//") ? next : "/";
+  const okRoom = /^[0-9a-f-]{36}$/i.test(room) ? room : "";
+  const fallback = shell === "vdr" && okRoom ? `/p/${okRoom}/vdr` : "/";
+  const dest = next.startsWith("/") && !next.startsWith("//") && next !== "/" ? next : fallback;
   if (u.mfaEnabled && u.mfaSecret) {
     await setMfaPending(u.id, dest);
-    redirect("/login/mfa");
+    redirect(shell === "vdr" ? `/login/mfa?s=vdr${okRoom ? `&room=${okRoom}` : ""}` : "/login/mfa");
   }
   await finishLogin(u, false);
   redirect(dest);

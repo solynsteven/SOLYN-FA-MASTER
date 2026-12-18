@@ -28,7 +28,7 @@ export async function listProjectMembers(projectId: string) {
   return db
     .select({
       userId: users.id, name: users.name, email: users.email, title: users.title,
-      isActive: users.isActive, globalRole: users.globalRole, role: projectMembers.role, joinedAt: projectMembers.createdAt,
+      isActive: users.isActive, globalRole: users.globalRole, accountType: users.accountType, role: projectMembers.role, joinedAt: projectMembers.createdAt,
       vdrGroup: projectMembers.vdrGroup, organization: projectMembers.organization,
     })
     .from(projectMembers)

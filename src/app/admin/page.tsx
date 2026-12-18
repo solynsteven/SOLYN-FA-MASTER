@@ -10,8 +10,12 @@ export const metadata = { title: "全局管理后台" };
 
 export default async function AdminHome() {
   const [[u], [p], [k], logs] = await Promise.all([
-    db.select({ n: sql<number>`count(*)::int`, a: sql<number>`count(*) filter (where ${users.globalRole} = 'super_admin')::int` }).from(users),
-    db.select({ n: sql<number>`count(*)::int`, a: sql<number>`count(*) filter (where ${projects.status} = 'active')::int` }).from(projects),
+    db.select({
+      n: sql<number>`count(*)::int`,
+      a: sql<number>`count(*) filter (where ${users.globalRole} = 'super_admin')::int`,
+      e: sql<number>`count(*) filter (where ${users.globalRole} <> 'super_admin' and ${users.accountType} = 'external')::int`,
+    }).from(users),
+    db.select({ n: sql<number>`count(*)::int`, a: sql<number>`count(*) filter (where ${projects.status} = 'active')::int`, v: sql<number>`count(*) filter (where ${projects.kind} = 'vdr')::int` }).from(projects),
     db.select({ n: sql<number>`count(*)::int`, a: sql<number>`count(*) filter (where ${apiKeys.isActive})::int` }).from(apiKeys),
     db
       .select({ l: auditLogs, name: users.name })
@@ -21,8 +25,8 @@ export default async function AdminHome() {
       .limit(12),
   ]);
   const tiles = [
-    { href: "/admin/users", label: "用户", value: u.n, sub: `其中全局管理员 ${u.a} 人` },
-    { href: "/admin/projects", label: "项目", value: p.n, sub: `进行中 ${p.a} 个` },
+    { href: "/admin/users", label: "用户", value: u.n, sub: `全局管理员 ${u.a} · 项目管理员 ${u.n - u.a - u.e} · 外部用户 ${u.e}` },
+    { href: "/admin/projects", label: "项目", value: p.n, sub: `FA 管理项目 ${p.n - p.v} · VDR 项目 ${p.v} · 进行中 ${p.a}` },
     { href: "/admin/api-keys", label: "Agent API Key", value: k.n, sub: k.a ? `启用 ${k.a} 个` : "尚未配置，Agent 功能不可用" },
   ];
   return (
