@@ -7,11 +7,12 @@ import { upload as blobUpload, uploadPresigned } from "@vercel/blob/client";
 import { Alert, Modal, Toggle, useAction, cn } from "@/components/ui";
 import { LEVELS, CAPS, DOWNLOAD_MODES, levelMeta, levelOf, normCaps, capsOfLevel, fmtSize, VDR_ACTION_LABEL } from "@/lib/vdr/constants";
 import { inheritedCaps } from "@/lib/vdr/resolve";
+import { sveEncryptInBrowser } from "@/lib/vdr/sve";
 import { fmtDateTime } from "@/lib/format";
 import type { VdrLevel, VdrCap, VdrSecurity, VdrDownloadMode } from "@/db/schema";
 import type { ActionResult } from "@/lib/action";
 import {
-  createPhase, updatePhase, createFolder, renameFolder, registerFile, updateFile, setPermissions, setSecurity, shareFile, unlockPhase, folderLog, type PermEntry,
+  createPhase, updatePhase, createFolder, renameFolder, registerFile, prepareUpload, updateFile, setPermissions, setSecurity, shareFile, unlockPhase, folderLog, type PermEntry,
 } from "@/app/p/[projectId]/vdr/actions";
 import type { VFolder, VFile, VPerm, VMember, VGroup, CodeOpt } from "./types";
 
@@ -113,6 +114,7 @@ export function UploadDialog({ projectId, folder, storage, blobAccess, blobAuth,
   const [files, setFiles] = useState<File[]>([]);
   const [meta, setMeta] = useState({ taskCode: "", ddCode: "", description: "" });
   const [progress, setProgress] = useState<Record<string, number>>({});
+  const [phase, setPhase] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState(0);
@@ -134,15 +136,21 @@ export function UploadDialog({ projectId, folder, storage, blobAccess, blobAuth,
       try {
         if (storage === "blob") {
           // 存储路径只用 ASCII（文件名原文另存数据库），避免中日文、全角符号在存储路径中出问题
-          const ext = (file.name.match(/\.([A-Za-z0-9]{1,10})$/)?.[1] ?? "bin").toLowerCase();
-          const id = typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-          const r = await (blobAuth === "oidc" ? uploadPresigned : blobUpload)(`vdr/${projectId}/${id}.${ext}`, file, {
+          // 静态加密：向服务器申请文件专属数据密钥，在浏览器本地分块 AES-256-GCM 加密后才上传，
+          // 存储中只有密文；文件名、类型等只记录在数据库
+          const prep = await prepareUpload(projectId, folder.id);
+          if (!prep.ok || !prep.data) throw new Error(prep.ok ? "无法获取加密密钥" : prep.error);
+          const { fileId, dek, enc } = prep.data;
+          setPhase((p) => ({ ...p, [file.name]: "加密" }));
+          const sealed = await sveEncryptInBrowser(file, dek, fileId, enc.chunk, (x) => setProgress((p) => ({ ...p, [file.name]: x * 30 })));
+          setPhase((p) => ({ ...p, [file.name]: "上传" }));
+          const r = await (blobAuth === "oidc" ? uploadPresigned : blobUpload)(`vdr/${projectId}/${fileId}.sve`, sealed, {
             access: blobAccess,
-            contentType: file.type || undefined,
+            contentType: "application/octet-stream",
             handleUploadUrl: `/p/${projectId}/vdr/upload`,
-            onUploadProgress: (e) => setProgress((p) => ({ ...p, [file.name]: e.percentage })),
+            onUploadProgress: (e) => setProgress((p) => ({ ...p, [file.name]: 30 + e.percentage * 0.7 })),
           });
-          const reg = await registerFile(projectId, { folderId: folder.id, name: file.name, key: r.pathname, size: file.size, contentType: file.type || null, ...meta });
+          const reg = await registerFile(projectId, { folderId: folder.id, name: file.name, key: r.pathname, size: file.size, contentType: file.type || null, fileId, enc, ...meta });
           if (!reg.ok) throw new Error(reg.error);
         } else {
           const fd = new FormData();
@@ -188,14 +196,14 @@ export function UploadDialog({ projectId, folder, storage, blobAccess, blobAuth,
                 <FileText size={13} className="text-brand-sage" />
                 <span className="flex-1 truncate text-brand-mist">{f.name}</span>
                 <span className="font-num text-brand-sage">{fmtSize(f.size)}</span>
-                {progress[f.name] !== undefined ? <span className="w-10 text-right font-num text-brand-sage">{Math.round(progress[f.name])}%</span>
+                {progress[f.name] !== undefined ? <span className="w-20 text-right font-num text-brand-sage">{phase[f.name] && progress[f.name] < 100 ? `${phase[f.name]} ` : ""}{Math.round(progress[f.name])}%</span>
                   : !busy && <button onClick={() => setFiles(files.filter((_, j) => j !== i))} className="text-brand-sage hover:text-danger"><Trash2 size={12} /></button>}
               </div>
             ))}
           </div>
         )}
         <CodeFields faCodes={faCodes} ddCodes={ddCodes} value={meta} onChange={setMeta} />
-        <p className="text-2xs text-brand-sage">以上分类将应用于本次上传的全部文件，之后可逐个修改。新上传文件继承所在目录的权限。</p>
+        <p className="text-2xs text-brand-sage">以上分类将应用于本次上传的全部文件，之后可逐个修改。新上传文件继承所在目录的权限。文件在您的浏览器中以 AES-256 加密后才上传，存储中只保存密文。</p>
         <Alert>{error}</Alert>
       </div>
     </Modal>

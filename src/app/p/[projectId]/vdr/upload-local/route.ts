@@ -6,6 +6,7 @@ import { vdrFiles, vdrFolders, trackerItems } from "@/db/schema";
 import { uploadGuard } from "@/lib/vdr/access";
 import { saveLocal, storageMode, STORAGE_MISSING } from "@/lib/vdr/storage";
 import { logVdr } from "@/lib/vdr/events";
+import { newFileKey, sveEncrypt } from "@/lib/vdr/file-crypto";
 
 export const runtime = "nodejs";
 
@@ -30,10 +31,13 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ pro
     const rows = await db.select({ id: trackerItems.id }).from(trackerItems).where(and(eq(trackerItems.projectId, projectId), eq(trackerItems.moduleKey, mk), eq(trackerItems.externalKey, code), isNull(trackerItems.deletedAt))).limit(1);
     if (!rows.length) return NextResponse.json({ error: `${label}「${code}」不存在` }, { status: 400 });
   }
-  const key = `vdr/${projectId}/${randomUUID()}`;
-  await saveLocal(key, Buffer.from(await file.arrayBuffer()));
+  // 静态加密：生成文件专属数据密钥，加密后才写入存储
+  const id = randomUUID();
+  const { dek, enc } = newFileKey(projectId, id);
+  const key = `vdr/${projectId}/${id}.sve`;
+  await saveLocal(key, sveEncrypt(Buffer.from(await file.arrayBuffer()), dek, id));
   const [f] = await db.insert(vdrFiles).values({
-    projectId, folderId, name: file.name.replace(/[\\/:*?"<>|]/g, "_"), size: file.size, contentType: file.type || null, storage: "local", storageKey: key,
+    id, enc, projectId, folderId, name: file.name.replace(/[\\/:*?"<>|]/g, "_"), size: file.size, contentType: file.type || null, storage: "local", storageKey: key,
     taskCode, ddCode, description: String(fd.get("description") ?? "").trim() || null, uploadedBy: a.user.id,
   }).returning();
   await logVdr(projectId, a.user.id, "upload", { fileId: f.id, folderId, detail: { name: f.name, size: f.size } });

@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { and, desc, eq, gt, inArray, isNull } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNull, sql } from "drizzle-orm";
 import { ArrowLeft } from "lucide-react";
 import { db } from "@/db";
 import { users, projectMembers, userSessions, vdrInvitations, vdrNdaSignatures, vdrIrmIssues, vdrEvents, vdrFiles } from "@/db/schema";
@@ -7,13 +7,14 @@ import { requireProject } from "@/lib/auth";
 import { listGroups, getVdrSettings, WM_FIELD_LABEL, watermarkText } from "@/lib/vdr/groups";
 import { mailEnabled } from "@/lib/mail";
 import { clientIp } from "@/lib/net";
+import { keyring } from "@/lib/vdr/file-crypto";
 import { PageHeader } from "@/components/PageHeader";
 import { SecurityCenter } from "./SecurityCenter";
 
 export const metadata = { title: "VDR 安全中心" };
 export const dynamic = "force-dynamic";
 
-const SEC_ACTIONS = ["access_denied", "new_device", "session_revoke", "nda_sign", "invite", "invite_accept", "invite_revoke", "invite_update", "group_update", "member_update", "settings_update", "security", "permission",
+const SEC_ACTIONS = ["access_denied", "new_device", "session_revoke", "nda_sign", "invite", "invite_accept", "invite_revoke", "invite_update", "storage_encrypt", "group_update", "member_update", "settings_update", "security", "permission",
   "irm_open", "irm_print", "irm_revoke", "irm_update", "irm_denied", "irm_password_view", "download_watermark", "download_irm", "download_encrypted", "download_original", "share"];
 
 export default async function VdrSecurityPage({ params, searchParams }: { params: Promise<{ projectId: string }>; searchParams: Promise<{ tab?: string }> }) {
@@ -78,6 +79,16 @@ export default async function VdrSecurityPage({ params, searchParams }: { params
           createdAt: i.createdAt.toISOString(), hasPassword: !!i.passwordEnc,
           expired: i.kind === "package" && !!i.policy.expiresAt && new Date(i.policy.expiresAt).getTime() < now,
         }))}
+        encryption={await (async () => {
+          const ring = keyring();
+          const [c] = await db.select({
+            total: sql<number>`count(*)::int`,
+            current: sql<number>`count(*) filter (where ${vdrFiles.enc}->>'kid' = ${ring.current.kid})::int`,
+            plain: sql<number>`count(*) filter (where ${vdrFiles.enc} is null)::int`,
+            bytes: sql<number>`coalesce(sum(${vdrFiles.size}) filter (where ${vdrFiles.enc} is not null), 0)::float8`,
+          }).from(vdrFiles).where(eq(vdrFiles.projectId, projectId));
+          return { source: ring.source, kid: ring.current.kid, keys: ring.all.size, total: c.total, current: c.current, plain: c.plain, oldKey: c.total - c.current - c.plain, bytes: c.bytes };
+        })()}
         events={events.map(({ e, name }) => ({ id: e.id, action: e.action, user: name ?? "—", file: e.fileId ? fileNames.get(e.fileId) ?? null : null, detail: e.detail, ip: e.ip, at: e.createdAt.toISOString() }))}
       />
     </>

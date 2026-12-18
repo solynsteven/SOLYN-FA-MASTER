@@ -1,9 +1,9 @@
 "use server";
 
-import { and, eq, isNull, inArray } from "drizzle-orm";
+import { and, eq, isNull, inArray, or, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { db } from "@/db";
-import { vdrGroups, vdrSettings, vdrInvitations, vdrIrmIssues, projectMembers, userSessions, vdrPermissions, type VdrCap, type VdrGroupPolicy, type VdrSettingsData, type VdrDownloadMode, type WatermarkField } from "@/db/schema";
+import { vdrFiles, vdrGroups, vdrSettings, vdrInvitations, vdrIrmIssues, projectMembers, userSessions, vdrPermissions, type VdrCap, type VdrGroupPolicy, type VdrSettingsData, type VdrDownloadMode, type WatermarkField } from "@/db/schema";
 import { run } from "@/lib/action";
 import { requireVdr } from "@/lib/vdr/access";
 import { listGroups, getVdrSettings } from "@/lib/vdr/groups";
@@ -12,6 +12,8 @@ import { normCaps, levelOf, ALL_CAPS } from "@/lib/vdr/caps";
 import { logVdr } from "@/lib/vdr/events";
 import { isValidIpRule } from "@/lib/net";
 import { decrypt } from "@/lib/crypto";
+import { keyring, newFileKey, sveDecrypt, sveEncrypt, unwrapDek, wrapDek } from "@/lib/vdr/file-crypto";
+import { readStored, saveLocal, putStored, deleteStored } from "@/lib/vdr/storage";
 
 async function mgr(projectId: string) {
   const c = await requireVdr(projectId, { manage: true });
@@ -302,5 +304,58 @@ export async function irmPassword(projectId: string, id: string) {
     if (!iss?.passwordEnc) throw new Error("该副本没有打开密码");
     await logVdr(projectId, actor.id, "irm_password_view", { fileId: iss.fileId, detail: { issueId: id } });
     return decrypt(iss.passwordEnc);
+  });
+}
+
+/* ------------------------------ 存储加密 ------------------------------ */
+
+/**
+ * 存量文件加密 / 主密钥轮换：每次处理一批（约 40 秒内），页面循环调用直到 remaining = 0。
+ *  - 未加密的旧文件：读出 → 生成数据密钥 → SVE1 加密 → 写入新对象 → 更新记录 → 删除旧明文对象
+ *  - 仍由旧主密钥封装的文件：只重新封装数据密钥，文件内容不动
+ */
+export async function encryptStoredFiles(projectId: string) {
+  return run(async () => {
+    const actor = await mgr(projectId);
+    const kid = keyring().current.kid;
+    const started = Date.now();
+    let encrypted = 0, rewrapped = 0, failed = 0;
+    const errors: string[] = [];
+    const todo = await db.select().from(vdrFiles)
+      .where(and(eq(vdrFiles.projectId, projectId), or(isNull(vdrFiles.enc), sql`${vdrFiles.enc}->>'kid' <> ${kid}`)))
+      .limit(30);
+    for (const f of todo) {
+      if (Date.now() - started > 40_000) break;
+      try {
+        if (f.enc) {
+          const dek = unwrapDek(f.enc, projectId, f.id);
+          const w = wrapDek(dek, projectId, f.id);
+          await db.update(vdrFiles).set({ enc: { ...f.enc, kid: w.kid, wrapped: w.wrapped } }).where(eq(vdrFiles.id, f.id));
+          rewrapped++;
+        } else {
+          const plain = await readStored(f.storage, f.storageKey);
+          const { dek, enc } = newFileKey(projectId, f.id);
+          const sealed = sveEncrypt(plain, dek, f.id);
+          // 写入前先自检能解密，确认无误再替换
+          if (!sveDecrypt(sealed, dek, f.id).equals(plain)) throw new Error("加密自检失败");
+          const path = `vdr/${projectId}/${f.id}.sve`;
+          let key = path;
+          if (f.storage === "local") await saveLocal(path, sealed);
+          else key = await putStored(path, sealed);
+          await db.update(vdrFiles).set({ storageKey: key, enc }).where(eq(vdrFiles.id, f.id));
+          if (key !== f.storageKey) await deleteStored(f.storage, f.storageKey).catch(() => null);
+          encrypted++;
+        }
+      } catch (e) {
+        failed++;
+        errors.push(`${f.name}：${e instanceof Error ? e.message : e}`);
+      }
+    }
+    const [r] = await db.select({ n: sql<number>`count(*)::int` }).from(vdrFiles)
+      .where(and(eq(vdrFiles.projectId, projectId), or(isNull(vdrFiles.enc), sql`${vdrFiles.enc}->>'kid' <> ${kid}`)));
+    if (encrypted || rewrapped || failed) await logVdr(projectId, actor.id, "storage_encrypt", { detail: { encrypted, rewrapped, failed, remaining: r.n } });
+    refresh(projectId);
+    // 失败的文件留在待处理列表中；全部失败时停止循环，避免页面无限重试
+    return { encrypted, rewrapped, failed, remaining: failed && !encrypted && !rewrapped ? 0 : r.n, stuck: failed > 0 && !encrypted && !rewrapped, errors: errors.slice(0, 5) };
   });
 }

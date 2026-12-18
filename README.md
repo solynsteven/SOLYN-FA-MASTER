@@ -35,6 +35,7 @@ Solyn Advisory 投融资并购 FA 工作平台。Next.js 15（App Router）+ Dri
    ```
 3. **Vercel**：Import 该仓库，Framework 选 Next.js，并设置：
    - Environment Variables：`DATABASE_URL`、`AUTH_SECRET`、`ENCRYPTION_KEY`（说明见 `.env.example`）
+   - VDR 文件静态加密主密钥：`VDR_MASTER_KEY`（`openssl rand -base64 32` 生成，务必离线备份；轮换时旧值放 `VDR_MASTER_KEY_PREVIOUS`）
    - 邮件（邀请、邮箱验证码、陌生设备告警）：`RESEND_API_KEY`、`MAIL_FROM`（如 `SOLYN FA MASTER <noreply@solynadvisory.com>`，发件域名需在 Resend 验证）；可选 `SITE_URL`（邀请链接使用的站点地址）
    - Build Command 改为：`npm run vercel-build`（每次部署前自动执行数据库迁移）
 4. 部署完成后访问站点，首次会进入 **/setup** 创建第一个全局管理员。
@@ -59,6 +60,7 @@ Solyn Advisory 投融资并购 FA 工作平台。Next.js 15（App Router）+ Dri
 - **Phase 区**：顶层目录，由项目管理员创建；可设独立密码，开放方式为关闭 / 开放 / 按 FA 任务（指定任务编号开始或完成后自动开放）。
 - **权限**：就近规则优先——文件（用户 > 权限组）→ 所在目录逐级向上 → 权限组默认权限。8 级预设 L0 不可见 / L1 仅可见目录 / L2 在线预览 / L3 预览 + 批注 / L4 可打印 / L5 可下载 / L6 协作（上传 / 修改）/ L7 完全控制（含外部分享），也可单独勾选 9 个开关（查看、在线预览、下载、打印、复制文本、批注、上传、修改、外部分享），规则可设到期时间。旧版 ✕ / V / P / O 已自动换算为 L0 / L2 / L4 / L5。
 - **文档安全策略**（目录或文件上的「安全策略」）：Fence View 围栏视图、允许的下载方式（水印副本 / IRM 受控文件 / 加密 PDF·Office / 原件）、IRM 默认有效期与打印次数；逐级继承。
+- **存储加密**：文件在上传者浏览器中以每文件独立的 256 位数据密钥、AES-256-GCM 分块加密（SVE1 格式）后才写入 Vercel Blob；数据密钥由主密钥 `VDR_MASTER_KEY` 封装后存入数据库。旧文件可在「安全中心 → 存储加密」一键加密，主密钥轮换后可一键重新封装。
 - **IRM 受控文件**（.fasec）：只能在「安全阅读器」（/secure-reader）中登录后联网验权打开；撤销、到期或失去权限后立即无法打开，已打开的阅读器 60 秒内清除内容。加密 PDF / Office 的密码只在下载时显示一次（管理员可在安全中心查看），离开 VDR 后无法收回，靠水印与追踪编号溯源。
 - **删除与恢复**：VDR 中删除为软删除，在 项目管理 → VDR 回收站 恢复或彻底删除；每个目录的上传 / 删除 / 重命名均有带时间戳的操作记录。
 - **访问分析**：VDR → 访问分析，统计 90 天内阅览 / 打印 / 下载，识别被反复查看的文件（同一用户 ≥ 3 次）与突然停止访问的买家（近 3 天 0 次、此前 4–14 天 ≥ 5 次），可导出 PDF 报告。

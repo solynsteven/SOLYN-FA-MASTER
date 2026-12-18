@@ -7,6 +7,7 @@ import ExcelJS from "exceljs";
 import { createCanvas, loadImage, GlobalFonts, type SKRSContext2D } from "@napi-rs/canvas";
 import type { VdrFile } from "@/db/schema";
 import { readStored } from "./storage";
+import { decryptFileBytes } from "./file-crypto";
 import { previewKind } from "./constants";
 
 /**
@@ -63,7 +64,8 @@ export async function fileBuffer(f: VdrFile) {
   const k = keyOf(f);
   const hit = bufCache.get(k);
   if (hit) return hit;
-  const b = await readStored(f.storage, f.storageKey);
+  // 存储中是密文：读出后在服务器内存中解密，明文不落地
+  const b = decryptFileBytes(f, await readStored(f.storage, f.storageKey));
   bufCache.set(k, b, b.length);
   return b;
 }

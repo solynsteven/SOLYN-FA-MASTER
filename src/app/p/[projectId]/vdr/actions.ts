@@ -6,13 +6,15 @@ import { and, eq, inArray, isNull, isNotNull, desc, or } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { db } from "@/db";
 import { vdrFolders, vdrFiles, vdrPermissions, vdrEvents, users, trackerItems, vdrAnnotations, projectMembers } from "@/db/schema";
-import type { VdrGroup, VdrCap, VdrSecurity, VdrDownloadMode } from "@/db/schema";
+import type { VdrGroup, VdrCap, VdrSecurity, VdrDownloadMode, VdrFileEnc } from "@/db/schema";
 import { run } from "@/lib/action";
 import { loadVdr, setPhaseUnlocked, phaseIsOpen, faTaskStatuses, requireVdr, capsResolver } from "@/lib/vdr/access";
 import { logVdr } from "@/lib/vdr/events";
 import { deleteStored, headStored, storageMode, blobAccess } from "@/lib/vdr/storage";
 import { has, levelOf, normCaps, ALL_CAPS } from "@/lib/vdr/caps";
 import { createInvitation } from "@/lib/vdr/invites";
+import { newFileKey, unwrapDek } from "@/lib/vdr/file-crypto";
+import { sveEncryptedSize } from "@/lib/vdr/sve";
 
 /** 数据室操作统一入口：先过门禁（管理员除外），manage = true 时仅项目管理员 */
 async function guard(projectId: string, manage: boolean) {
@@ -167,7 +169,24 @@ async function validateCodes(projectId: string, taskCode?: string | null, ddCode
   if (ddCode) await check("dd", ddCode, "材料编码");
 }
 
-export type RegisterInput = { folderId: string; name: string; key: string; size: number; contentType: string | null; taskCode?: string | null; ddCode?: string | null; description?: string | null };
+export type RegisterInput = {
+  folderId: string; name: string; key: string; size: number; contentType: string | null; taskCode?: string | null; ddCode?: string | null; description?: string | null;
+  /** 浏览器端加密上传：prepareUpload 签发的文件 ID 与封装后的数据密钥 */
+  fileId: string; enc: VdrFileEnc;
+};
+
+/**
+ * 上传前签发文件专属数据密钥：浏览器用它在本地加密文件后再上传，存储中只有密文。
+ * 返回的封装密钥绑定了「项目 ID + 文件 ID」，登记时由服务器校验。
+ */
+export async function prepareUpload(projectId: string, folderId: string) {
+  return run(async () => {
+    await guardCap(projectId, "upload", { folderId });
+    const fileId = randomUUID();
+    const { dek, enc } = newFileKey(projectId, fileId);
+    return { fileId, dek: dek.toString("base64"), enc };
+  });
+}
 
 /** Vercel Blob 直传完成后登记文件（服务器再次核验存储中的对象） */
 export async function registerFile(projectId: string, input: RegisterInput) {
@@ -178,9 +197,14 @@ export async function registerFile(projectId: string, input: RegisterInput) {
     const [folder] = await db.select().from(vdrFolders).where(and(eq(vdrFolders.id, input.folderId), eq(vdrFolders.projectId, projectId), isNull(vdrFolders.deletedAt)));
     if (!folder) throw new Error("目录不存在");
     await validateCodes(projectId, input.taskCode, input.ddCode);
+    // 校验：封装密钥确为本服务器为该文件签发；存储中的对象大小与加密后的预期一致
+    if (!/^[0-9a-f-]{36}$/i.test(input.fileId) || !input.key.includes(input.fileId)) throw new Error("文件标识不正确");
+    try { unwrapDek(input.enc, projectId, input.fileId); } catch { throw new Error("加密密钥校验失败，请重新上传"); }
     const h = await headStored(input.key);
+    if (h.size !== sveEncryptedSize(input.size, input.enc.chunk)) throw new Error("上传的加密文件不完整，请重新上传");
     const [f] = await db.insert(vdrFiles).values({
-      projectId, folderId: input.folderId, name: cleanName(input.name), size: h.size, contentType: h.contentType || input.contentType,
+      id: input.fileId, enc: { v: 1, alg: "AES-256-GCM", fmt: "SVE1", chunk: input.enc.chunk, kid: input.enc.kid, wrapped: input.enc.wrapped },
+      projectId, folderId: input.folderId, name: cleanName(input.name), size: input.size, contentType: input.contentType,
       storage: "blob", storageKey: blobAccess === "private" ? h.pathname : h.url, taskCode: input.taskCode || null, ddCode: input.ddCode || null,
       description: input.description || null, uploadedBy: a.user.id,
     }).returning();

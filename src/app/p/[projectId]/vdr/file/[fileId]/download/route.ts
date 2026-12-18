@@ -5,7 +5,6 @@ import { vdrIrmIssues, type VdrDownloadMode } from "@/db/schema";
 import { fileAccess, wmOpts } from "@/lib/vdr/file-access";
 import { fileBuffer } from "@/lib/vdr/render";
 import { watermarkPdf, imageToPdf, xlsxToPdf, watermarkDocx, tagXlsx, encryptPdf, encryptOffice, newPassword, buildFasec, irmPayload } from "@/lib/vdr/secure";
-import { streamStored } from "@/lib/vdr/storage";
 import { previewKind } from "@/lib/vdr/constants";
 import { has } from "@/lib/vdr/caps";
 import { logVdr } from "@/lib/vdr/events";
@@ -43,8 +42,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ pro
   try {
     if (mode === "original") {
       await logVdr(projectId, uid, "download_original", { fileId, folderId: file.folderId, detail: { name: file.name } });
-      const s = await streamStored(file.storage, file.storageKey);
-      return new NextResponse(Buffer.isBuffer(s) ? new Uint8Array(s) : (s as unknown as ReadableStream), { headers: { ...headers, "Content-Type": file.contentType || "application/octet-stream", "Content-Disposition": disp(file.name) } });
+      const s = await fileBuffer(file);
+      return new NextResponse(new Uint8Array(s), { headers: { ...headers, "Content-Type": file.contentType || "application/octet-stream", "Content-Disposition": disp(file.name) } });
     }
     if (!kind) return NextResponse.json({ error: "该格式只能下载原件（需策略允许）" }, { status: 415 });
     const buf = await fileBuffer(file);

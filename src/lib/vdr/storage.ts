@@ -1,7 +1,7 @@
 import "server-only";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { get, del, head } from "@vercel/blob";
+import { get, del, head, put } from "@vercel/blob";
 
 /**
  * 文件存储：
@@ -103,6 +103,12 @@ export async function deleteStored(storage: "blob" | "local", key: string) {
     return;
   }
   await del(key, { ...blobCreds() });
+}
+
+/** 服务器写入 Blob（存量文件加密迁移用），返回用于读取的 key */
+export async function putStored(key: string, buf: Buffer) {
+  const r = await put(key, buf, { access: blobAccess, addRandomSuffix: true, contentType: "application/octet-stream", multipart: buf.length > 50 * 1024 * 1024, ...blobCreds() });
+  return blobAccess === "private" ? r.pathname : r.url;
 }
 
 export async function headStored(key: string) {

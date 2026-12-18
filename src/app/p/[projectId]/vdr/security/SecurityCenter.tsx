@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
-  Users, UserPlus, FileSignature, Droplets, LockKeyhole, ScrollText, Plus, Pencil, Trash2, LogOut, Copy, RotateCw, Ban, KeyRound, Undo2, FileDown, ShieldCheck, Mail,
+  Users, UserPlus, FileSignature, Droplets, LockKeyhole, ScrollText, Plus, Pencil, Trash2, LogOut, Copy, RotateCw, Ban, KeyRound, Undo2, FileDown, ShieldCheck, Mail, KeySquare, HardDrive, Monitor, Database,
 } from "lucide-react";
 import { Alert, Badge, ConfirmButton, Modal, Toggle, useAction, cn } from "@/components/ui";
 import { CapsEditor } from "@/components/vdr/dialogs";
@@ -15,7 +15,7 @@ import type { VdrSettingsView } from "@/lib/vdr/groups";
 import { NDA_TEMPLATES, type NdaLang } from "@/lib/vdr/nda-templates";
 import {
   saveGroup, deleteGroup, updateMemberAccess, revokeSessions, inviteMember, resendInvitation, revokeInvitation, updateInvitation, setMemberNda, saveNda, saveSecuritySettings,
-  revokeIrm, revokeIrmOfUser, updateIrmPolicy, restoreIrm, irmPassword, type GroupInput,
+  revokeIrm, revokeIrmOfUser, encryptStoredFiles, updateIrmPolicy, restoreIrm, irmPassword, type GroupInput,
 } from "./actions";
 
 type Kind = GroupInput["kind"];
@@ -34,6 +34,7 @@ const TABS = [
   { k: "nda", l: "NDA", icon: FileSignature },
   { k: "watermark", l: "水印与下载", icon: Droplets },
   { k: "irm", l: "受控副本 IRM", icon: LockKeyhole },
+  { k: "encryption", l: "存储加密", icon: KeySquare },
   { k: "log", l: "安全日志", icon: ScrollText },
 ] as const;
 const toLocal = (iso: string | null | undefined) => {
@@ -54,7 +55,7 @@ const WD = ["一", "二", "三", "四", "五", "六", "日"];
 export function SecurityCenter(p: {
   projectId: string; meId: string; meName: string; meEmail: string; initialTab: string; mailEnabled: boolean; myIp: string;
   groups: G[]; members: M[]; invites: Inv[]; settings: VdrSettingsView; wmFieldLabels: Record<WatermarkField, string>; wmSample: string;
-  signatures: Sig[]; issues: Iss[]; events: Ev[];
+  signatures: Sig[]; issues: Iss[]; events: Ev[]; encryption: EncInfo;
 }) {
   const [tab, setTab] = useState(TABS.some((t) => t.k === p.initialTab) ? p.initialTab : "groups");
   const pick = (k: string) => {
@@ -78,6 +79,7 @@ export function SecurityCenter(p: {
       {tab === "nda" && <NdaTab {...p} />}
       {tab === "watermark" && <WatermarkTab {...p} />}
       {tab === "irm" && <IrmTab {...p} />}
+      {tab === "encryption" && <EncryptionTab projectId={p.projectId} info={p.encryption} />}
       {tab === "log" && <LogTab events={p.events} />}
     </>
   );
@@ -690,6 +692,86 @@ function IrmPolicyDialog({ projectId, issue, onClose }: { projectId: string; iss
   );
 }
 
+/* ================================ 存储加密 ================================ */
+
+type EncInfo = { source: "env" | "derived"; kid: string; keys: number; total: number; current: number; plain: number; oldKey: number; bytes: number };
+
+function EncryptionTab({ projectId, info }: { projectId: string; info: EncInfo }) {
+  const router = useRouter();
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const pending = info.plain + info.oldKey;
+  const pct = info.total ? Math.round((info.current / info.total) * 100) : 100;
+  const gb = info.bytes / 1024 ** 3;
+  async function run() {
+    setBusy(true); setErr(null); setMsg("处理中…");
+    let enc = 0, rew = 0;
+    for (let round = 0; round < 500; round++) {
+      const r = await encryptStoredFiles(projectId);
+      if (!r.ok) { setErr(r.error); break; }
+      enc += r.data!.encrypted; rew += r.data!.rewrapped;
+      setMsg(`已加密 ${enc} 个、重新封装 ${rew} 个，剩余 ${r.data!.remaining} 个…`);
+      if (r.data!.errors.length) setErr(r.data!.errors.join("；"));
+      if (!r.data!.remaining || r.data!.stuck) break;
+    }
+    setMsg((m) => (m ?? "").replace("…", "。") + " 完成");
+    setBusy(false);
+    router.refresh();
+  }
+  const Step = ({ icon: I, title, desc }: { icon: typeof Monitor; title: string; desc: string }) => (
+    <div className="min-w-0 rounded border border-line px-3 py-3">
+      <div className="flex items-center gap-2 text-sm text-brand-paper"><I size={15} className="text-brand-sage" />{title}</div>
+      <p className="mt-1 text-2xs leading-relaxed text-brand-sage">{desc}</p>
+    </div>
+  );
+  return (
+    <div className="space-y-5">
+      <div className="grid gap-3 md:grid-cols-3">
+        <div className="card px-5 py-4">
+          <div className="text-2xs text-brand-sage">已加密文件</div>
+          <div className="mt-1 font-num text-2xl text-brand-paper">{info.current}<span className="text-sm text-brand-sage"> / {info.total}</span></div>
+          <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-ink-700"><div className="h-full bg-brand-mid" style={{ width: `${pct}%` }} /></div>
+          <div className="mt-1.5 text-2xs text-brand-sage">共 {gb >= 1 ? `${gb.toFixed(2)} GB` : `${(info.bytes / 1024 ** 2).toFixed(1)} MB`} 以密文存储（含回收站）</div>
+        </div>
+        <div className="card px-5 py-4">
+          <div className="text-2xs text-brand-sage">待处理</div>
+          <div className={cn("mt-1 font-num text-2xl", pending ? "text-warn" : "text-brand-paper")}>{pending}</div>
+          <div className="mt-1.5 text-2xs leading-relaxed text-brand-sage">未加密的旧文件 {info.plain} 个 · 仍由旧主密钥封装 {info.oldKey} 个</div>
+        </div>
+        <div className="card px-5 py-4">
+          <div className="text-2xs text-brand-sage">主密钥</div>
+          <div className="mt-1 font-num text-lg text-brand-paper">{info.kid}</div>
+          <div className={cn("mt-1.5 text-2xs leading-relaxed", info.source === "env" ? "text-brand-sage" : "text-warn")}>
+            {info.source === "env" ? `来自环境变量 VDR_MASTER_KEY（可用于解密的密钥 ${info.keys} 把）` : "由 ENCRYPTION_KEY 派生。建议设置独立的 VDR_MASTER_KEY 并离线备份，再点下方按钮完成重新封装。"}
+          </div>
+        </div>
+      </div>
+
+      {(pending > 0 || msg) && (
+        <div className="card flex flex-wrap items-center gap-3 px-5 py-4">
+          <div className="min-w-0 flex-1 text-sm text-brand-mist">
+            {pending > 0 ? `有 ${pending} 个文件需要处理：未加密的旧文件将被加密后替换原对象；旧主密钥封装的文件只重新封装数据密钥，内容不动。` : "全部文件均已由当前主密钥加密。"}
+            {msg && <div className="mt-1 text-2xs text-brand-sage">{msg}</div>}
+            {err && <div className="mt-1 text-2xs text-danger">{err}</div>}
+          </div>
+          {pending > 0 && <button className="btn-primary shrink-0" disabled={busy} onClick={run}><KeySquare size={14} />{busy ? "处理中…" : info.plain ? "加密存量文件" : "重新封装密钥"}</button>}
+        </div>
+      )}
+
+      <div className="card px-5 py-4">
+        <div className="text-sm font-medium text-brand-paper">加密方式</div>
+        <div className="mt-3 grid gap-3 md:grid-cols-4">
+          <Step icon={Monitor} title="1 · 浏览器端加密" desc="上传时为每个文件生成一把独立的 256 位数据密钥，在上传者的浏览器中以 AES-256-GCM 分块加密后才发送。" />
+          <Step icon={HardDrive} title="2 · 存储只有密文" desc="Vercel Blob 中只保存 SVE1 密文对象，路径不含文件名；存储服务商本身的 AES-256 静态加密作为第二层。" />
+          <Step icon={Database} title="3 · 密钥分离保存" desc="数据密钥经主密钥封装后存入数据库，并绑定项目与文件 ID，无法挪用到其他文件。" />
+          <Step icon={KeySquare} title="4 · 用时才解密" desc="预览、下载时由服务器在内存中解密并即时加水印，明文不落地；任何篡改都会使解密失败。" />
+        </div>
+      </div>
+    </div>
+  );
+}
+
 /* ================================ 安全日志 ================================ */
 
 const GATE_LABEL: Record<string, string> = {
@@ -708,6 +790,7 @@ function LogTab({ events }: { events: Ev[] }) {
     if (e.action === "new_device") return [d.device, d.ip].filter(Boolean).join(" · ");
     if (e.action === "session_revoke") return d.reason === "concurrent" ? "超出并发会话上限" : d.reason === "admin" ? `管理员强制下线 ${d.count ?? ""} 个会话` : String(d.reason ?? "");
     if (e.action.startsWith("download_") || e.action.startsWith("irm_")) return [d.traceId && `追踪 #${d.traceId}`, d.reason, d.count !== undefined && `${d.count} 个`, d.pages && `${d.pages} 页`, d.error].filter(Boolean).join(" · ");
+    if (e.action === "storage_encrypt") return `加密 ${d.encrypted ?? 0} 个 · 重新封装 ${d.rewrapped ?? 0} 个${d.failed ? ` · 失败 ${d.failed} 个` : ""}`;
     if (e.action === "invite" || e.action === "invite_accept") return [d.email, d.group].filter(Boolean).join(" · ");
     return "";
   };

@@ -85,6 +85,13 @@
       "when": 1796894373478,
       "tag": "0011_member_nda",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1797570409733,
+      "tag": "0012_vdr_file_encryption",
+      "breakpoints": true
     }
   ]
 }

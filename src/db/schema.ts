@@ -270,6 +270,9 @@ export const vdrFolders = pgTable(
   (t) => [index("vf_project_idx").on(t.projectId), index("vf_parent_idx").on(t.parentId)],
 );
 
+/** VDR 文件静态加密元数据（信封加密：SVE1 分块 AES-256-GCM + 主密钥封装的数据密钥） */
+export type VdrFileEnc = { v: 1; alg: "AES-256-GCM"; fmt: "SVE1"; chunk: number; kid: string; wrapped: string };
+
 export const vdrFiles = pgTable(
   "vdr_files",
   {
@@ -291,6 +294,8 @@ export const vdrFiles = pgTable(
     deletedBy: uuid("deleted_by").references(() => users.id, { onDelete: "set null" }),
     deleteBatch: uuid("delete_batch"),
     security: jsonb("security").$type<VdrSecurity>(),
+    /** 静态加密：每个文件一把数据密钥，经主密钥封装后存放于此；为空表示旧版未加密文件 */
+    enc: jsonb("enc").$type<VdrFileEnc>(),
   },
   (t) => [index("vfile_project_idx").on(t.projectId), index("vfile_folder_idx").on(t.folderId)],
 );
