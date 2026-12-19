@@ -83,37 +83,43 @@ function SectionTitle({ icon, title, en, count, vdr, hint }: { icon: React.React
   return (
     <div className="mb-4 flex items-end justify-between gap-3 border-b border-line pb-2.5">
       <div className="flex items-center gap-2.5">
-        <span className={`flex h-7 w-7 items-center justify-center rounded-md ${vdr ? "bg-[#C96C55]/20 text-[#E2957F]" : "bg-brand-green/30 text-brand-mist"}`}>{icon}</span>
+        <span className={`flex h-7 w-7 items-center justify-center rounded-md ${vdr ? "bg-[#C96C55]/20 text-[#E2957F]" : "bg-[#D6C89E]/15 text-[#D6C89E]"}`}>{icon}</span>
         <span className="text-[15px] font-medium text-brand-paper">{title}</span>
         <span className="font-num text-sm text-brand-sage">{count}</span>
-        <span className={`text-2xs uppercase tracking-[0.22em] ${vdr ? "text-[#C9A58F]/70" : "text-brand-sage/70"}`}>{en}</span>
+        <span className={`text-2xs uppercase tracking-[0.22em] ${vdr ? "text-[#C9A58F]/70" : "text-[#D6C89E]/60"}`}>{en}</span>
       </div>
       {hint && <span className="flex items-center gap-1 text-2xs text-brand-sage"><ExternalLink size={11} />{hint}</span>}
     </div>
   );
 }
 
+/** FA 项目卡片：与 VDR 卡片同一风格，主站深绿渐变底 + 莫兰迪淡黄侧条与强调色 */
 function FaCard({ p, s, sites }: { p: Proj; s: Stat; sites: Sites }) {
   const l = projectLink(p, sites);
   return (
-    <a href={l.href} {...newTabProps(l.newTab)} className="card group flex flex-col p-5 transition hover:border-line-strong hover:bg-ink-850">
-      <div className="flex items-start justify-between gap-3">
+    <a
+      href={l.href}
+      {...newTabProps(l.newTab)}
+      className="group relative flex flex-col overflow-hidden rounded-lg border border-[#3F6E58]/60 bg-gradient-to-br from-[#1D3B30] to-[#12271F] p-5 shadow-panel transition hover:border-[#D6C89E]/70 hover:from-[#224537]"
+    >
+      <span aria-hidden className="absolute inset-y-0 left-0 w-[3px] bg-[#D6C89E]" />
+      <div className="relative flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <div className="text-2xs tracking-[0.18em] text-brand-sage">{p.code}</div>
+          <div className="text-2xs tracking-[0.18em] text-[#D6C89E]">{p.code}</div>
           <div className="mt-1 truncate text-[16px] font-medium text-brand-paper">{p.name}</div>
           {p.clientName && <div className="mt-0.5 truncate text-xs text-brand-sage">{p.clientName}</div>}
         </div>
-        <span className="shrink-0 rounded border border-line-strong px-1.5 py-0.5 text-2xs text-brand-mist">{STATUS[p.status]}</span>
+        <span className="shrink-0 rounded border border-[#D6C89E]/25 px-1.5 py-0.5 text-2xs text-brand-mist">{STATUS[p.status]}</span>
       </div>
-      <div className="mt-5 grid grid-cols-3 gap-3 border-t border-line pt-4 text-xs">
-        <div className="flex items-center gap-1.5 text-brand-sage"><Users size={13} /><span className="font-num text-brand-mist">{s.members}</span> 成员</div>
-        <div className="flex items-center gap-1.5 text-brand-sage"><ListChecks size={13} /><span className="font-num text-brand-mist">{s.fa}</span> 任务</div>
-        <div className="flex items-center gap-1.5 text-brand-sage"><FileSearch size={13} /><span className="font-num text-brand-mist">{s.dd}</span> DD</div>
+      <div className="relative mt-5 grid grid-cols-3 gap-3 border-t border-[#D7E0DA]/15 pt-4 text-xs text-brand-sage">
+        <div className="flex items-center gap-1.5"><Users size={13} /><span className="font-num text-brand-mist">{s.members}</span> 成员</div>
+        <div className="flex items-center gap-1.5"><ListChecks size={13} /><span className="font-num text-brand-mist">{s.fa}</span> 任务</div>
+        <div className="flex items-center gap-1.5"><FileSearch size={13} /><span className="font-num text-brand-mist">{s.dd}</span> DD</div>
       </div>
-      <div className="mt-4 flex items-center justify-between">
+      <div className="relative mt-4 flex items-center justify-between gap-3">
         <div className="flex flex-wrap gap-1">
           {MODULES.filter((m) => s.modules.includes(m.key)).map((m) => (
-            <span key={m.key} className="rounded bg-ink-700 px-1.5 py-0.5 text-[10px] text-brand-mist/80">{m.label}</span>
+            <span key={m.key} className="rounded bg-[#D6C89E]/15 px-1.5 py-0.5 text-[10px] text-[#E8DFC4]">{m.label}</span>
           ))}
         </div>
         <span className="flex shrink-0 items-center gap-1 whitespace-nowrap text-2xs text-brand-sage">
