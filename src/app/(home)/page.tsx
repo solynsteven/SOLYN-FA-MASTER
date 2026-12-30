@@ -10,7 +10,7 @@ import { EmptyState } from "@/components/ui";
 import { MODULES } from "@/lib/modules";
 import { fmtDate } from "@/lib/format";
 import { siteBases } from "@/lib/site";
-import { projectLink, newTabProps, type Sites } from "@/lib/site-links";
+import { projectLink, newTabProps, visibleOnVdrSite, type Sites } from "@/lib/site-links";
 
 export const metadata = { title: "我的项目" };
 
@@ -23,10 +23,10 @@ export default async function HomePage() {
   const user = await requireUser();
   const sites = await siteBases();
   const all = await listAccessibleProjects(user);
-  // VDR 站点只显示 VDR 项目
-  const projects = sites.onVdr ? all.filter((p) => p.kind === "vdr") : all;
-  const fa = projects.filter((p) => p.kind !== "vdr");
-  const vdr = projects.filter((p) => p.kind === "vdr");
+  // VDR 站点：VDR 项目 + 启用了数据室的 FA 项目，都作为「数据室」显示（与主站打通，同一份数据与权限）
+  const projects = sites.onVdr ? all.filter(visibleOnVdrSite) : all;
+  const fa = sites.onVdr ? [] : projects.filter((p) => p.kind !== "vdr");
+  const vdr = sites.onVdr ? projects : projects.filter((p) => p.kind === "vdr");
   const stats = await projectStats(projects.map((p) => p.id));
   const fileRows = vdr.length
     ? await db
@@ -67,7 +67,7 @@ export default async function HomePage() {
           )}
           {vdr.length > 0 && (
             <section>
-              <SectionTitle icon={<FolderLock size={15} />} title="VDR 项目" en="Virtual Data Rooms" count={vdr.length} vdr hint={sites.onVdr ? undefined : "在 VDR 站点新窗口中打开"} />
+              <SectionTitle icon={<FolderLock size={15} />} title={sites.onVdr ? "数据室" : "VDR 项目"} en="Virtual Data Rooms" count={vdr.length} vdr hint={sites.onVdr ? undefined : "在 VDR 站点新窗口中打开"} />
               <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
                 {vdr.map((p) => <VdrCard key={p.id} p={p} members={stats.get(p.id)?.members ?? 0} files={files.get(p.id) ?? 0} sites={sites} />)}
               </div>
@@ -154,7 +154,7 @@ function VdrCard({ p, members, files, sites }: { p: Proj; members: number; files
         <div className="truncate font-num text-[11px]">更新 {fmtDate(p.updatedAt)}</div>
       </div>
       <div className="relative mt-4 flex items-center justify-between">
-        <span className="flex items-center gap-1 rounded bg-[#C96C55]/20 px-1.5 py-0.5 text-[10px] text-[#F0C3B5]"><FolderLock size={11} />Virtual Data Room</span>
+        <span className="flex items-center gap-1 rounded bg-[#C96C55]/20 px-1.5 py-0.5 text-[10px] text-[#F0C3B5]"><FolderLock size={11} />{p.kind === "vdr" ? "Virtual Data Room" : "FA 项目数据室"}</span>
         <span className="flex shrink-0 items-center gap-1 whitespace-nowrap text-2xs text-[#C8B8A4]">
           {ROLE_LABEL[p.myRole]} {l.newTab ? <ExternalLink size={12} /> : <ChevronRight size={13} className="transition group-hover:translate-x-0.5" />}
         </span>

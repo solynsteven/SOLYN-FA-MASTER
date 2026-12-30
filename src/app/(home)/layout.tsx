@@ -14,7 +14,7 @@ export default async function HomeLayout({ children }: { children: React.ReactNo
       sidebar={{
         user: { name: user.name, email: user.email, globalRole: user.globalRole },
         roleLabel: ROLE_LABEL[user.globalRole],
-        projects: projects.map((p) => ({ id: p.id, name: p.name, code: p.code, kind: p.kind })),
+        projects: projects.map((p) => ({ id: p.id, name: p.name, code: p.code, kind: p.kind, hasVdr: p.hasVdr })),
         mode: "home",
         sites,
       }}

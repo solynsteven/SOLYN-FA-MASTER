@@ -5,7 +5,21 @@ import { projects, projectMembers, users, fieldDefinitions, trackerItems, projec
 import { externalProject, EXTERNAL_GROUP_KINDS } from "./project-mask";
 import type { User } from "@/db/schema";
 
+/** 启用了 VDR 模块的项目（VDR 项目恒为 true） */
+async function vdrEnabledSet(ids: string[]) {
+  if (!ids.length) return new Set<string>();
+  const rows = await db.select({ pid: projectModules.projectId }).from(projectModules)
+    .where(and(inArray(projectModules.projectId, ids), eq(projectModules.moduleKey, "vdr"), eq(projectModules.enabled, true)));
+  return new Set(rows.map((r) => r.pid));
+}
+
 export async function listAccessibleProjects(user: User) {
+  const list = await listAccessibleProjectsRaw(user);
+  const vdr = await vdrEnabledSet(list.map((p) => p.id));
+  return list.map((p) => ({ ...p, hasVdr: p.kind === "vdr" || vdr.has(p.id) }));
+}
+
+async function listAccessibleProjectsRaw(user: User) {
   if (user.globalRole === "super_admin") {
     const rows = await db.select().from(projects).orderBy(desc(projects.updatedAt));
     return rows.map((p) => ({ ...p, myRole: "super_admin" as const }));

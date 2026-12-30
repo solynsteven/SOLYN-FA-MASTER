@@ -11,7 +11,7 @@ import { Logo } from "./Logo";
 import { cn } from "./ui";
 import { MODULES } from "@/lib/modules";
 import { logoutAction } from "@/app/(auth)/actions";
-import { projectLink, newTabProps, type Sites } from "@/lib/site-links";
+import { projectLink, newTabProps, visibleOnVdrSite, type Sites } from "@/lib/site-links";
 
 const MODULE_ICON: Record<string, typeof LayoutDashboard> = {
   home: LayoutDashboard, fa: ListChecks, dd: FileSearch, fdd: Calculator, qa: MessagesSquare, vdr: FolderLock,
@@ -20,8 +20,8 @@ const MODULE_ICON: Record<string, typeof LayoutDashboard> = {
 export type SidebarProps = {
   user: { name: string; email: string; globalRole: string };
   roleLabel: string;
-  projects: { id: string; name: string; code: string; kind?: string }[];
-  current?: { id: string; name: string; code: string; canManage: boolean; modules: string[]; kind?: string };
+  projects: { id: string; name: string; code: string; kind?: string; hasVdr?: boolean }[];
+  current?: { id: string; name: string; code: string; canManage: boolean; modules: string[]; kind?: string; faHref?: string };
   mode: "project" | "admin" | "home";
   sites?: Sites;
 };
@@ -57,8 +57,8 @@ function Section({ title, children }: { title: string; children: React.ReactNode
 }
 
 function ProjectSwitcher({ projects: all, current, sites = NO_SITES }: Pick<SidebarProps, "projects" | "current" | "sites">) {
-  // VDR 站点只列 VDR 项目；FA 主站列全部，VDR 项目新开窗口进入 VDR 站点
-  const projects = sites.onVdr ? all.filter((p) => p.kind === "vdr") : all;
+  // VDR 站点列 VDR 项目与启用了数据室的 FA 项目；FA 主站列全部，VDR 项目新开窗口进入 VDR 站点
+  const projects = sites.onVdr ? all.filter(visibleOnVdrSite) : all;
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const router = useRouter();
@@ -98,6 +98,7 @@ function ProjectSwitcher({ projects: all, current, sites = NO_SITES }: Pick<Side
                 className="flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-left text-[13px] text-brand-mist hover:bg-ink-700"
               >
                 <span className="flex-1 truncate">{p.name}</span>
+                {sites.onVdr && p.kind !== "vdr" && <span className="rounded border border-line-strong px-1 text-[9px] leading-[14px] text-brand-sage">FA</span>}
                 {p.kind === "vdr" && !sites.onVdr && <span className="rounded border border-line-strong px-1 text-[9px] leading-[14px] text-brand-sage">VDR</span>}
                 <span className="text-[10px] text-brand-sage">{p.code}</span>
                 {l.newTab && <ExternalLink size={11} className="text-brand-sage" />}
@@ -159,6 +160,15 @@ export function Sidebar({ user, roleLabel, projects, current, mode, sites = NO_S
                   ))}
                   {current.modules.length === 0 && <div className="px-2.5 py-1 text-xs text-brand-sage">本项目未启用任何模块</div>}
                 </Section>
+                {current.faHref && (
+                  <Section title="FA MASTER">
+                    <a href={current.faHref} {...newTabProps(true)} className="flex items-center gap-2.5 rounded-md px-2.5 py-[7px] text-[13px] text-brand-mist/75 transition hover:bg-ink-850 hover:text-brand-paper">
+                      <FolderKanban size={15} className="text-brand-sage" />
+                      <span className="flex-1 truncate">在 FA Master 中打开</span>
+                      <ExternalLink size={12} className="text-brand-sage" />
+                    </a>
+                  </Section>
+                )}
                 {current.canManage && (
                   <Section title="管理">
                     <NavItem href={`/p/${current.id}/settings`} icon={Settings2} label="项目管理" />

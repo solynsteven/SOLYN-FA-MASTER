@@ -17,7 +17,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
       sidebar={{
         user: { name: user.name, email: user.email, globalRole: user.globalRole },
         roleLabel: ROLE_LABEL[user.globalRole],
-        projects: projects.map((p) => ({ id: p.id, name: p.name, code: p.code, kind: p.kind })),
+        projects: projects.map((p) => ({ id: p.id, name: p.name, code: p.code, kind: p.kind, hasVdr: p.hasVdr })),
         mode: "admin",
         sites,
       }}
